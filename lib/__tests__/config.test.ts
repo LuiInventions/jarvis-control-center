@@ -79,7 +79,7 @@ describe("config (multi-provider)", () => {
     expect(pub.appVersion).toBe("9.9.9");
     expect(pub.ready).toBe(true);
     expect(pub.codeCli).toBe("claude");
-    expect(pub.codeClis.map((c) => c.id)).toEqual(["claude", "grok", "codex"]);
+    expect(pub.codeClis.map((c) => c.id)).toEqual(["claude", "grok", "codex", "opencode"]);
 
     writeSettings({ codeCli: "grok" });
     expect(getConfig().codeCli).toBe("grok");

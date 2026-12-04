@@ -9,7 +9,7 @@
  * the flag and keep the CLI's own default.
  */
 
-export type CodeCliId = "claude" | "grok" | "codex";
+export type CodeCliId = "claude" | "grok" | "codex" | "opencode";
 
 export interface CliOption {
   label: string;
@@ -98,6 +98,17 @@ export const CODE_CLIS: CodeCliDef[] = [
       { label: "xhigh", value: "xhigh" },
     ],
   },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    shortLabel: "OpenCode",
+    bin: "opencode",
+    hint: "OpenCode (`opencode`) with a local Ollama model or an API provider. The model is chosen in Settings. Permissions are auto-approved.",
+    // The model comes from Settings (OPENCODE_CONFIG_CONTENT), not a flag:
+    // the OpenCode TUI has no --model option.
+    models: [STANDARD],
+    efforts: [STANDARD],
+  },
 ];
 
 const BY_ID = new Map(CODE_CLIS.map((c) => [c.id, c]));
@@ -142,6 +153,15 @@ export function buildInteractiveArgs(
   const prompt = typeof opts.prompt === "string" ? opts.prompt : "";
   const args: string[] = [];
 
+  if (id === "opencode") {
+    // A private server per session, so this session's env (model, provider
+    // keys) is what OpenCode sees instead of a shared background service.
+    args.push("--standalone", "--auto");
+    // The positional argument is a directory for OpenCode, not a prompt.
+    if (prompt) args.push("--prompt", prompt);
+    return args;
+  }
+
   if (id === "claude") {
     args.push("--dangerously-skip-permissions");
     if (model) args.push("--model", model);
@@ -179,6 +199,10 @@ export function spawnEnv(id: CodeCliId): NodeJS.ProcessEnv {
     // Claude settings hooks run around every real tool call. When they fail,
     // Grok prints the error and continues, so the same lines repeat.
     env.GROK_CLAUDE_HOOKS_ENABLED = "false";
+  }
+  if (id === "opencode") {
+    // The app installs and updates OpenCode; a self-update would race it.
+    if (!env.OPENCODE_DISABLE_AUTOUPDATE) env.OPENCODE_DISABLE_AUTOUPDATE = "1";
   }
   return env;
 }

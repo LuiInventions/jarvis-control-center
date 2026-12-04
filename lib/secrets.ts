@@ -23,6 +23,11 @@ export interface Secrets {
   remoteSshPassword?: string;
   /** SSH passwords keyed by server id (`user@host`). Empty string clears one id. */
   remoteSshPasswords?: Record<string, string | undefined>;
+  /**
+   * OpenCode provider credentials keyed by environment variable name
+   * (e.g. ANTHROPIC_API_KEY). Passed only to OpenCode sessions started here.
+   */
+  opencodeEnv?: Record<string, string | undefined>;
 }
 
 export interface SecretsStatus {
@@ -32,6 +37,8 @@ export interface SecretsStatus {
   hasPicovoice: boolean;
   /** True when an SSH password is stored. The password itself is not included. */
   hasRemotePassword: boolean;
+  /** Names of the OpenCode environment variables that have a value. */
+  opencodeEnv: string[];
 }
 
 /** Installed by the Electron main process (safeStorage-backed). Absent in dev/tests. */
@@ -80,7 +87,13 @@ function normalize(s: Secrets): Secrets {
     picovoiceAccessKey: s.picovoiceAccessKey,
     remoteSshPassword: typeof s.remoteSshPassword === "string" ? s.remoteSshPassword : undefined,
     remoteSshPasswords: { ...(s.remoteSshPasswords ?? {}) },
+    opencodeEnv: { ...(s.opencodeEnv ?? {}) },
   };
+}
+
+/** Upper-case environment variable name, the only shape stored under opencodeEnv. */
+export function isEnvName(name: string): boolean {
+  return /^[A-Z][A-Z0-9_]{1,80}$/.test(name);
 }
 
 export function readSecrets(): Secrets {
@@ -119,6 +132,14 @@ export function readSecrets(): Secrets {
     }
   }
 
+  const opencodeEnv: Record<string, string> = {};
+  for (const source of [fromBridge.opencodeEnv, fromDev.opencodeEnv]) {
+    for (const [name, val] of Object.entries(source ?? {})) {
+      const v = typeof val === "string" ? val.trim() : "";
+      if (v && isEnvName(name) && !opencodeEnv[name]) opencodeEnv[name] = v;
+    }
+  }
+
   return {
     providerKeys,
     cartesiaApiKey,
@@ -126,6 +147,7 @@ export function readSecrets(): Secrets {
     openaiApiKey: providerKeys.openai,
     remoteSshPassword,
     remoteSshPasswords,
+    opencodeEnv,
   };
 }
 
@@ -151,6 +173,15 @@ function applyPatch(target: Secrets, patch: Secrets): void {
       const v = (val ?? "").trim();
       if (v) target.remoteSshPasswords[id] = v;
       else delete target.remoteSshPasswords[id];
+    }
+  }
+  if (patch.opencodeEnv && typeof patch.opencodeEnv === "object") {
+    target.opencodeEnv = target.opencodeEnv ?? {};
+    for (const [name, val] of Object.entries(patch.opencodeEnv)) {
+      if (!isEnvName(name)) continue;
+      const v = (val ?? "").trim();
+      if (v) target.opencodeEnv[name] = v;
+      else delete target.opencodeEnv[name];
     }
   }
 }
@@ -180,5 +211,6 @@ export function secretsStatus(): SecretsStatus {
     hasRemotePassword:
       Boolean(s.remoteSshPassword) ||
       Object.values(s.remoteSshPasswords ?? {}).some((v) => Boolean(v)),
+    opencodeEnv: Object.keys(s.opencodeEnv ?? {}),
   };
 }

@@ -80,6 +80,28 @@ describe("code CLIs", () => {
     ]);
   });
 
+  it("builds opencode args: private server, auto-approve, prompt as a flag", () => {
+    expect(buildInteractiveArgs("opencode", { prompt: "fix it", model: "opus", effort: "high" })).toEqual([
+      "--standalone",
+      "--auto",
+      "--prompt",
+      "fix it",
+    ]);
+    expect(buildInteractiveArgs("opencode", {})).toEqual(["--standalone", "--auto"]);
+    expect(normalizeCodeCli("opencode")).toBe("opencode");
+  });
+
+  it("turns OpenCode's self-update off unless the user set it", () => {
+    const saved = process.env.OPENCODE_DISABLE_AUTOUPDATE;
+    delete process.env.OPENCODE_DISABLE_AUTOUPDATE;
+    expect(spawnEnv("opencode").OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
+    expect(spawnEnv("claude").OPENCODE_DISABLE_AUTOUPDATE).toBeUndefined();
+    process.env.OPENCODE_DISABLE_AUTOUPDATE = "0";
+    expect(spawnEnv("opencode").OPENCODE_DISABLE_AUTOUPDATE).toBe("0");
+    if (saved === undefined) delete process.env.OPENCODE_DISABLE_AUTOUPDATE;
+    else process.env.OPENCODE_DISABLE_AUTOUPDATE = saved;
+  });
+
   it("asks Claude to skip its update check without overriding a set value", () => {
     delete process.env.DISABLE_AUTOUPDATER;
     delete process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;

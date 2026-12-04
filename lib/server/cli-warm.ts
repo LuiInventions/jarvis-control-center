@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { getConfig } from "../config";
 import { getCodeCli, spawnEnv } from "../code-clis";
-import { resolveCliBin } from "./cli-bin";
+import { resolveCliBin, resolveOpencodeBin } from "./cli-bin";
 
 /**
  * Page the selected CLI into the OS file cache so the next PTY opens faster.
@@ -23,7 +23,7 @@ export function warmCodeCli(): void {
     id === "claude" && getConfig().claudeBin && getConfig().claudeBin !== "claude"
       ? getConfig().claudeBin
       : null;
-  const bin = configured || resolveCliBin(binName);
+  const bin = configured || (id === "opencode" ? resolveOpencodeBin() : resolveCliBin(binName));
   if (!bin) return;
 
   try {

@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import Markdown from "../Markdown";
+import { ModelPicker } from "../ModelPicker";
 import { Button, Input, Textarea } from "../ui";
+import { useLocalModels } from "../use-local-models";
+
+const LUNA_OPTION = { value: "", label: "GPT 6 Luna", hint: "OpenAI API key", group: "OpenAI" };
 
 interface ToolNote {
   name: string;
@@ -53,13 +57,26 @@ type StreamEvent =
 
 const emptyLive = (): LiveTurn => ({ thinking: false, reasoning: "", text: "", tools: [], trace: [] });
 
+interface JarvisInfo {
+  messages?: ChatMessage[];
+  /** "" = GPT 6 Luna, or `local:<tag>`. */
+  model?: string;
+  modelLabel?: string;
+  ready?: boolean;
+  hasKey?: boolean;
+}
+
 export default function JarvisSection() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
+  // "ready" = Jarvis can answer: an OpenAI key is stored, or a local model is chosen.
   const [hasKey, setHasKey] = useState(true);
+  const [ready, setReady] = useState(true);
+  const [model, setModel] = useState("");
   const [modelLabel, setModelLabel] = useState("GPT 6 Luna");
   const [error, setError] = useState("");
+  const local = useLocalModels();
   const [loaded, setLoaded] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -72,11 +89,10 @@ export default function JarvisSection() {
     let stop = false;
     fetch("/api/jarvis")
       .then((res) => res.json())
-      .then((data: { messages?: ChatMessage[]; hasKey?: boolean; modelLabel?: string }) => {
+      .then((data: JarvisInfo) => {
         if (stop) return;
         setMessages(data.messages ?? []);
-        setHasKey(data.hasKey !== false);
-        if (data.modelLabel) setModelLabel(data.modelLabel);
+        applyInfo(data);
         setLoaded(true);
       })
       .catch(() => {
@@ -99,9 +115,32 @@ export default function JarvisSection() {
     if (node) node.scrollTop = node.scrollHeight;
   }, [messages, live]);
 
+  function applyInfo(data: JarvisInfo) {
+    setHasKey(data.hasKey !== false);
+    setReady(data.ready ?? data.hasKey !== false);
+    setModel(data.model ?? "");
+    if (data.modelLabel) setModelLabel(data.modelLabel);
+  }
+
+  async function changeModel(next: string) {
+    setError("");
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jarvisModel: next }),
+      });
+      const saved = (await res.json()) as { error?: string };
+      if (saved.error) throw new Error(saved.error);
+      applyInfo((await fetch("/api/jarvis").then((r) => r.json())) as JarvisInfo);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch the model.");
+    }
+  }
+
   async function send() {
     const sent = text.trim();
-    if (!sent || pending || !hasKey) return;
+    if (!sent || pending || !ready) return;
     setText("");
     setError("");
     setPending(true);
@@ -170,6 +209,7 @@ export default function JarvisSection() {
       const data = (await res.json()) as { hasKey?: boolean; error?: string };
       if (!res.ok) throw new Error(data.error || "Could not save the key.");
       setHasKey(Boolean(data.hasKey));
+      if (data.hasKey) setReady(true);
       setApiKey("");
       setKeyOpen(false);
     } catch (err) {
@@ -180,16 +220,24 @@ export default function JarvisSection() {
   }
 
   const log = consoleLines(messages, live);
-  const showKey = !hasKey || keyOpen;
+  const showKey = (!ready && !model) || keyOpen;
 
   return (
     <div className="flex min-h-0 flex-1">
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-4 border-b border-line px-6 py-3">
-          <div className="mr-auto min-w-0">
+          <div className="min-w-0">
             <h2 className="text-[15px] font-medium tracking-tight text-ink">Jarvis</h2>
-            <p className="text-[11px] text-faint">{modelLabel} · kurzes Nachdenken</p>
+            <p className="text-[11px] text-faint">{model ? `${modelLabel} · local` : `${modelLabel} · kurzes Nachdenken`}</p>
           </div>
+          <ModelPicker
+            value={model}
+            onChange={(v) => void changeModel(v)}
+            local={local}
+            options={[LUNA_OPTION]}
+            disabled={pending}
+            className="mr-auto w-72"
+          />
           <Button type="button" variant="ghost" size="sm" onClick={() => setKeyOpen((open) => !open)}>
             API key
           </Button>
@@ -240,7 +288,7 @@ export default function JarvisSection() {
         )}
 
         <div className="min-h-0 flex-1 overflow-auto px-6 py-6" role="log" aria-live="polite">
-          {loaded && messages.length === 0 && !pending && hasKey && (
+          {loaded && messages.length === 0 && !pending && ready && (
             <p className="max-w-md text-sm leading-relaxed text-muted">
             Write what the app should do. Jarvis reads sessions, files, and repos through the local MCP server.
             </p>
@@ -282,8 +330,8 @@ export default function JarvisSection() {
             <Textarea
               rows={1}
               value={text}
-              placeholder={hasKey ? "Message" : "Enter the OpenAI key first"}
-              disabled={pending || !hasKey}
+              placeholder={ready ? "Message" : "Enter the OpenAI key first"}
+              disabled={pending || !ready}
               className="min-h-9 resize-none"
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
@@ -293,7 +341,7 @@ export default function JarvisSection() {
                 }
               }}
             />
-            <Button type="submit" variant="primary" loading={pending} disabled={!text.trim() || !hasKey}>
+            <Button type="submit" variant="primary" loading={pending} disabled={!text.trim() || !ready}>
               Send
             </Button>
           </div>

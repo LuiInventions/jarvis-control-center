@@ -81,7 +81,7 @@ export function settingsUpdate(patch: SettingsPatch) {
   }
   if (typeof patch.codeCli === "string" && patch.codeCli.trim()) {
     const id = patch.codeCli.trim();
-    if (!isCodeCliId(id)) throw new ActionError(`Unknown code CLI "${id}". Use claude, grok, or codex.`);
+    if (!isCodeCliId(id)) throw new ActionError(`Unknown code CLI "${id}". Use claude, grok, codex, or opencode.`);
     next.codeCli = id;
   }
   if (patch.setupComplete === true) {

@@ -11,8 +11,10 @@ import {
   spawnEnv,
   type CodeCliId,
 } from "../code-clis";
-import { resolveCliBin } from "./cli-bin";
+import { resolveCliBin, resolveOpencodeBin } from "./cli-bin";
 import { silenceGrokPluginHooks } from "./grok-hooks";
+import { ensureOllama } from "./local-ai";
+import { opencodeSessionEnv } from "./opencode-config";
 import { buildRemoteCliCommand } from "../remote-ssh";
 import { openRemoteCli } from "./remote-broker";
 import { remoteBrokerPort } from "./remote-session";
@@ -302,9 +304,19 @@ export function openPtySession(input: OpenPtyInput): OpenPtyResult {
       rows,
     });
   } else {
-    const bin = cli === "claude" ? resolveClaudeBin() : resolveCliBin(spec.bin) ?? spec.bin;
+    const bin =
+      cli === "claude"
+        ? resolveClaudeBin()
+        : cli === "opencode"
+          ? (resolveOpencodeBin() ?? spec.bin)
+          : (resolveCliBin(spec.bin) ?? spec.bin);
     const env = spawnEnv(cli) as Record<string, string>;
     if (cli === "grok") silenceGrokPluginHooks(cwd);
+    if (cli === "opencode") {
+      Object.assign(env, opencodeSessionEnv());
+      // OpenCode looks for Ollama on 127.0.0.1:11434 while its TUI loads.
+      void ensureOllama();
+    }
     try {
       term = pty.spawn(bin, args, {
         name: "xterm-256color",

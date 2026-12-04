@@ -50,8 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $assets = Get-ChildItem build/dist -Filter "jarvis-control-center-*.exe" | ForEach-Object { $_.FullName }
-          if (-not $assets) { throw "No jarvis-control-center-*.exe produced in build/dist" }
+          # Full installer, the stub (Web-Setup), and the .7z package the stub
+          # downloads from this release at install time. All three must ship.
+          $full = Get-ChildItem build/dist -Filter "jarvis-control-center-Setup-*.exe"
+          $stub = Get-ChildItem build/dist/nsis-web -Filter "jarvis-control-center-Web-Setup-*.exe"
+          $pkg = Get-ChildItem build/dist/nsis-web -Filter "*.nsis.7z"
+          if (-not $full) { throw "No jarvis-control-center-Setup-*.exe in build/dist" }
+          if (-not $stub) { throw "No jarvis-control-center-Web-Setup-*.exe in build/dist/nsis-web" }
+          if (-not $pkg) { throw "No *.nsis.7z package in build/dist/nsis-web" }
+          $assets = @($full) + @($stub) + @($pkg) | ForEach-Object { $_.FullName }
           gh release create "$env:GITHUB_REF_NAME" $assets `
             --title "Jarvis Control Center $env:GITHUB_REF_NAME" `
-            --notes "Self-contained Windows build of Jarvis Control Center ($env:GITHUB_REF_NAME). Download the Setup .exe below and run it. See build/SIGNING.md regarding the publisher signature."
+            --notes "Windows build of Jarvis Control Center ($env:GITHUB_REF_NAME). Web-Setup is a small installer that downloads the app during install; Setup is the full offline installer. The .nsis.7z file is the package Web-Setup downloads, you do not need to download it. See build/SIGNING.md regarding the publisher signature."

@@ -5,6 +5,22 @@ follow `package.json`. From 1.9.6 each `v*` tag publishes
 `jarvis-control-center-Setup-<version>.exe`. Earlier installers were named
 `cc-control-center-Setup-<version>.exe`.
 
+## 1.10.0 — 2026-12-04
+
+### OpenCode and local models
+
+- **OpenCode** is a fourth code CLI. The setup screen asks for it, then shows a second step with four local coding models. OpenCode is downloaded from npm for you.
+- Local models run through **Ollama**: Qwen 3.5 4B, Ornith 9B, Qwen3 Coder 30B, and Flint 1.1 40B. A model that is not installed is greyed out with a blue **Install** button. The first install also installs Ollama.
+- Every OpenCode session starts with the model chosen in setup or in **Settings → OpenCode model**. The model gets a larger context window so tool calls work.
+- **Settings → OpenCode API keys** lists every provider OpenCode supports. Keys are encrypted with DPAPI and only passed to OpenCode sessions started here. Their tool-capable models then appear in the OpenCode model list.
+- **Jarvis** can use a local model instead of GPT 6 Luna. Pick it on the Jarvis tab or in **Settings → Jarvis model**. A local model needs no API key.
+
+### Installer
+
+- **`jarvis-control-center-Web-Setup-<version>.exe`** is a small stub installer. It downloads the app package from the GitHub release while it installs. The full `jarvis-control-center-Setup-<version>.exe` is still published.
+
+Not in this release: OpenCode over Remote/SSH with the chosen model, the Jarvis MCP server registered in OpenCode automatically, a RAM warning in the model list, and README updates.
+
 ## 1.9.29 — 2026-10-21
 
 ### English

@@ -190,6 +190,10 @@ export interface PublicConfig {
   githubDir: string;
   /** Active palette. Dusk when the user has not chosen one. */
   theme: ThemeId;
+  /** OpenCode session model: `local:<tag>`, `provider/model`, or "" for OpenCode's default. */
+  opencodeModel: string;
+  /** Jarvis chat model: "" for GPT 6 Luna, or `local:<tag>`. */
+  jarvisModel: string;
   /** Every coding CLI, with its model/effort dropdowns and whether the binary is on PATH. */
   codeClis: {
     id: CodeCliId;
@@ -238,6 +242,8 @@ export function getPublicConfig(): PublicConfig {
     reaRoot: reaInstancesRoot(),
     githubDir: c.githubDir,
     theme: settings.theme && isThemeId(settings.theme) ? settings.theme : "dusk",
+    opencodeModel: settings.opencodeModel?.trim() || "",
+    jarvisModel: settings.jarvisModel?.trim() || "",
     codeClis: CODE_CLIS.map((cli) => ({
       id: cli.id,
       label: cli.label,

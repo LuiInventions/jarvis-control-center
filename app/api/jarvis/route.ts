@@ -4,21 +4,25 @@ import {
   askJarvis,
   clearJarvisHistory,
   hasJarvisKey,
-  JARVIS_MODEL,
-  JARVIS_MODEL_LABEL,
+  jarvisModelLabel,
+  jarvisReady,
   JarvisRequestError,
   loadJarvisHistory,
 } from "@/lib/server/jarvis/chat";
+import { readSettings } from "@/lib/settings";
 import type { LoopEvent } from "@/lib/server/jarvis/turn";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 900;
 
 export function GET() {
   return Response.json({
     messages: loadJarvisHistory().messages,
-    model: JARVIS_MODEL,
-    modelLabel: JARVIS_MODEL_LABEL,
+    /** "" = GPT 6 Luna, or `local:<tag>`. */
+    model: readSettings().jarvisModel?.trim() || "",
+    modelLabel: jarvisModelLabel(),
+    /** Jarvis can answer (a local model needs no key). */
+    ready: jarvisReady(),
     hasKey: hasJarvisKey(),
   });
 }

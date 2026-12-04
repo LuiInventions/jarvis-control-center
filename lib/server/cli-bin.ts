@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { getCodeCli, type CodeCliId } from "../code-clis";
 
 /**
@@ -27,7 +30,43 @@ export function resolveCliBin(bin: string): string | null {
   return found;
 }
 
-/** True when the CLI executable is on PATH. */
+/** Drop a cached lookup, e.g. right after the app installed that binary. */
+export function forgetCliBin(bin: string): void {
+  binCache.delete(bin);
+}
+
+/** Folder for tools the app installs itself. Survives app updates. */
+export function managedToolsDir(): string {
+  const base = process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), "AppData", "Local");
+  return path.join(base, "Jarvis Control Center", "tools");
+}
+
+/** Where the app puts the OpenCode binary it downloads. */
+export function managedOpencodePath(): string {
+  return path.join(managedToolsDir(), "opencode", process.platform === "win32" ? "opencode.exe" : "opencode");
+}
+
+/** The app's own OpenCode first, then one on PATH. */
+export function resolveOpencodeBin(): string | null {
+  const own = managedOpencodePath();
+  if (existsSync(own)) return own;
+  return resolveCliBin("opencode");
+}
+
+/** Ollama on PATH, or where its per-user installer puts it. */
+export function resolveOllamaBin(): string | null {
+  const onPath = resolveCliBin("ollama");
+  if (onPath) return onPath;
+  const local = process.env.LOCALAPPDATA?.trim();
+  if (local) {
+    const installed = path.join(local, "Programs", "Ollama", "ollama.exe");
+    if (existsSync(installed)) return installed;
+  }
+  return null;
+}
+
+/** True when the CLI executable is on PATH (or, for OpenCode, installed by the app). */
 export function codeCliInstalled(id: CodeCliId): boolean {
+  if (id === "opencode") return resolveOpencodeBin() !== null;
   return resolveCliBin(getCodeCli(id).bin) !== null;
 }

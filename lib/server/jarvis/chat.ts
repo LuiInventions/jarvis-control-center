@@ -10,6 +10,9 @@ import { MCP_INSTRUCTIONS } from "../mcp/server";
 import { JARVIS_KEY_MISSING, JARVIS_MODEL, JARVIS_MODEL_LABEL, JARVIS_REASONING } from "./model";
 import { jarvisSystemPrompt, type JarvisToolSpec } from "./prompt";
 import { trustSystemCertificates } from "../system-ca";
+import { getLocalModel, localTagOf, runtimeName } from "../../local-models";
+import { readSettings } from "../../settings";
+import { ensureOllama, OLLAMA_URL } from "../local-ai";
 import { runToolLoop, type JarvisToolNote, type LoopEvent, type LoopItem, type ModelStep } from "./turn";
 
 export { JARVIS_MODEL, JARVIS_MODEL_LABEL, JARVIS_REASONING, JARVIS_KEY_MISSING };
@@ -66,6 +69,28 @@ export function hasJarvisKey(): boolean {
   return Boolean(readSecrets().providerKeys?.openai?.trim());
 }
 
+/** The Ollama tag Jarvis uses, or null for GPT 6 Luna. */
+export function jarvisLocalTag(): string | null {
+  return localTagOf(readSettings().jarvisModel);
+}
+
+/** True when Jarvis can answer: a local model needs no key. */
+export function jarvisReady(): boolean {
+  return jarvisLocalTag() !== null || hasJarvisKey();
+}
+
+export function jarvisModelLabel(): string {
+  const tag = jarvisLocalTag();
+  return tag ? (getLocalModel(tag)?.label ?? tag) : JARVIS_MODEL_LABEL;
+}
+
+interface ModelTarget {
+  client: OpenAI;
+  model: string;
+  /** OpenAI only: Ollama ignores reasoning settings and cannot replay reasoning items. */
+  reasoning: boolean;
+}
+
 /** Store the OpenAI key used only by this chat. An empty string clears it. */
 export function saveJarvisKey(apiKey: string): boolean {
   const key = apiKey.trim();
@@ -96,7 +121,8 @@ export async function askJarvis(
   const text = userText.trim();
   if (!text) throw new JarvisRequestError("Write a message.");
   if (text.length > MAX_TEXT) throw new JarvisRequestError("The message is too long.");
-  if (!hasJarvisKey()) throw new JarvisRequestError(JARVIS_KEY_MISSING);
+  const localTag = jarvisLocalTag();
+  if (!localTag && !hasJarvisKey()) throw new JarvisRequestError(JARVIS_KEY_MISSING);
   const url = mcpEndpoint();
   if (busy) throw new JarvisRequestError("Jarvis is still replying.", 409);
   busy = true;
@@ -107,13 +133,13 @@ export async function askJarvis(
     saveHistory(history);
     let reasoning = "";
     const trace: JarvisTraceLine[] = [];
+    const target = localTag ? await localTarget(localTag) : lunaTarget();
     const answer = await withMcp(url, async (client) => {
       const tools = (await listAllTools(client)).map(toSpec);
       if (tools.length === 0) {
         throw new JarvisRequestError("The MCP server did not report any tools.");
       }
       const prompt = jarvisSystemPrompt(MCP_INSTRUCTIONS, tools);
-      const openai = lunaClient();
       const functions = tools.map(toFunctionTool);
       return runToolLoop({
         messages: history.messages.slice(-MAX_CONTEXT).map(forModel),
@@ -139,7 +165,7 @@ export async function askJarvis(
           const outgoing = event.type === "reasoning" ? { ...event, text: reasoning } : event;
           onEvent?.(outgoing);
         },
-        callModel: (items, emit) => callLuna(openai, prompt, functions, items, emit),
+        callModel: (items, emit) => callLuna(target, prompt, functions, items, emit),
         callTool: (name, args) => callMcpTool(client, name, args),
       });
     });
@@ -192,16 +218,32 @@ function mcpEndpoint(): string {
   throw new JarvisRequestError("The MCP server is not running. Restart Jarvis Control Center.");
 }
 
-function lunaClient(): OpenAI {
+function lunaTarget(): ModelTarget {
   trustSystemCertificates();
   const key = readSecrets().providerKeys?.openai?.trim();
   if (!key) throw new JarvisRequestError(JARVIS_KEY_MISSING);
-  return new OpenAI({
+  const client = new OpenAI({
     apiKey: key,
     baseURL: "https://api.openai.com/v1",
     timeout: 120_000,
     maxRetries: 0,
   });
+  return { client, model: JARVIS_MODEL, reasoning: true };
+}
+
+/** Ollama's OpenAI-compatible Responses endpoint on loopback. */
+async function localTarget(tag: string): Promise<ModelTarget> {
+  if (!(await ensureOllama())) {
+    throw new JarvisRequestError("Ollama is not running. Install the model under Settings → Local models.");
+  }
+  const client = new OpenAI({
+    apiKey: "ollama",
+    baseURL: `${OLLAMA_URL}/v1`,
+    // A CPU-only laptop can take minutes for the first token.
+    timeout: 900_000,
+    maxRetries: 0,
+  });
+  return { client, model: runtimeName(tag), reasoning: false };
 }
 
 async function withMcp<T>(url: string, fn: (client: Client) => Promise<T>): Promise<T> {
@@ -254,34 +296,36 @@ function sanitizeSchema(schema: Record<string, unknown> | null | undefined): { [
 }
 
 async function callLuna(
-  client: OpenAI,
+  target: ModelTarget,
   prompt: string,
   tools: OpenAI.Responses.FunctionTool[],
   items: LoopItem[],
   emit: (event: LoopEvent) => void,
 ): Promise<ModelStep> {
   try {
-    return await callLunaOnce(client, prompt, tools, items, emit);
+    return await callLunaOnce(target, prompt, tools, items, emit);
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
     if (!/connection error|fetch failed/i.test(message)) throw err;
-    return callLunaOnce(client, prompt, tools, items, emit);
+    return callLunaOnce(target, prompt, tools, items, emit);
   }
 }
 
 async function callLunaOnce(
-  client: OpenAI,
+  target: ModelTarget,
   prompt: string,
   tools: OpenAI.Responses.FunctionTool[],
   items: LoopItem[],
   emit: (event: LoopEvent) => void,
 ): Promise<ModelStep> {
-  const stream = await client.responses.create({
-    model: JARVIS_MODEL,
+  const stream = await target.client.responses.create({
+    model: target.model,
     instructions: prompt,
     input: items.flatMap(toResponseItem),
     tools,
-    reasoning: { effort: JARVIS_REASONING.effort, summary: JARVIS_REASONING.summary },
+    ...(target.reasoning
+      ? { reasoning: { effort: JARVIS_REASONING.effort, summary: JARVIS_REASONING.summary } }
+      : {}),
     store: false,
     stream: true,
   });
@@ -299,7 +343,9 @@ async function callLunaOnce(
         if (item.type !== "function_call") return [];
         return [{ id: item.call_id, name: item.name, arguments: item.arguments || "{}" }];
       });
-      const carried = event.response.output.filter((item) => item.type === "reasoning" || item.type === "function_call");
+      const carried = event.response.output.filter(
+        (item) => (target.reasoning && item.type === "reasoning") || item.type === "function_call",
+      );
       if (!text) text = event.response.output_text ?? "";
       return { text, calls, carried };
     } else if (event.type === "error") {

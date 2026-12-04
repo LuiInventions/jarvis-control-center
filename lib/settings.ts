@@ -68,6 +68,13 @@ export interface Settings {
   reaDir?: string;
   /** One of the built-in palettes. Missing means Ink. */
   theme?: ThemeId;
+  /**
+   * Model every OpenCode session starts with: `local:<tag>` for an Ollama model
+   * from lib/local-models.ts, or `provider/model` for an API provider.
+   */
+  opencodeModel?: string;
+  /** Jarvis chat model. Missing means GPT 6 Luna; `local:<tag>` uses Ollama. */
+  jarvisModel?: string;
 }
 
 const DATA_DIR = path.join(process.cwd(), ".data");

@@ -175,7 +175,7 @@ export function createJarvisMcpServer(): McpServer {
     {
       title: "Update settings",
       description:
-        "Change settings. Omitted fields stay as they are. projectsDir, launcherLocalPath, and reaDir must already exist. codeCli is claude, grok, or codex and becomes the CLI that local session_start launches. theme is ink, dusk, moss, tide, clay, or plum. setupComplete true also requires projectsDir and marks first-run setup done for this version. Returns the public settings.",
+        "Change settings. Omitted fields stay as they are. projectsDir, launcherLocalPath, and reaDir must already exist. codeCli is claude, grok, codex, or opencode and becomes the CLI that local session_start launches. theme is ink, dusk, moss, tide, clay, or plum. setupComplete true also requires projectsDir and marks first-run setup done for this version. Returns the public settings.",
       inputSchema: {
         projectsDir: z.string().optional().describe("Absolute folder whose children are local projects."),
         launcherLocalPath: z.string().optional().describe("Last local folder selected in the Local tab."),
@@ -184,7 +184,7 @@ export function createJarvisMcpServer(): McpServer {
         aiModel: z.string().optional().describe("Model id for the active provider."),
         openaiModel: z.string().optional().describe("Legacy OpenAI model id."),
         cartesiaVoice: z.string().optional().describe("Cartesia voice id for Jarvis speech."),
-        codeCli: z.enum(["claude", "grok", "codex"]).optional().describe("CLI spawned by local sessions."),
+        codeCli: z.enum(["claude", "grok", "codex", "opencode"]).optional().describe("CLI spawned by local sessions."),
         theme: z.string().optional().describe("Palette id: ink, dusk, moss, tide, clay, or plum."),
         setupComplete: z.boolean().optional().describe("Stamp this app version as set up. Requires projectsDir."),
       },

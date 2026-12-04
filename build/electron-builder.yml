@@ -68,9 +68,19 @@ win:
   # See build/SIGNING.md.
   signtoolOptions:
     publisherName: LT Digital Concepts
-  # Only the NSIS installer is shipped — no standalone portable .exe.
+  # The full NSIS installer, plus a small stub (nsis-web) that downloads the
+  # app package from the GitHub release at install time. No portable .exe.
   target:
     - nsis
+    - nsis-web
+# Only used to compute the download URL the stub installer fetches from
+# (releases/download/v<version>/). The build itself runs with --publish never;
+# the release workflow uploads the files.
+publish:
+  provider: github
+  owner: LuiInventions
+  repo: jarvis-control-center
+  releaseType: release
 nsis:
   oneClick: false
   # Per-user install (default LOCALAPPDATA\Programs\...) so the app dir stays
@@ -92,3 +102,9 @@ nsis:
   shortcutName: Jarvis Control Center
   # Downloadable installer file name: jarvis-control-center-Setup-<version>.exe
   artifactName: jarvis-control-center-Setup-${version}.${ext}
+# Stub installer: a few hundred KB. It inherits the nsis block above and
+# downloads jarvis-control-center-<version>-x64.nsis.7z from the release. The
+# package must be 7z for the web installer, so zip is switched off here.
+nsisWeb:
+  useZip: false
+  artifactName: jarvis-control-center-Web-Setup-${version}.${ext}

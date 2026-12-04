@@ -13,6 +13,8 @@ type Secrets = {
   remoteSshPassword?: string;
   /** SSH passwords keyed by server id. Empty string clears that id. */
   remoteSshPasswords?: Record<string, string>;
+  /** OpenCode provider credentials keyed by env var name. Never mirrored to env. */
+  opencodeEnv?: Record<string, string>;
 };
 
 const STORE = () => path.join(app.getPath("userData"), "secrets.enc");
@@ -45,6 +47,7 @@ function normalize(s: Secrets): Secrets {
     picovoiceAccessKey: s.picovoiceAccessKey,
     remoteSshPassword: typeof s.remoteSshPassword === "string" ? s.remoteSshPassword : undefined,
     remoteSshPasswords: { ...(s.remoteSshPasswords ?? {}) },
+    opencodeEnv: { ...(s.opencodeEnv ?? {}) },
   };
 }
 
@@ -77,6 +80,7 @@ export function saveSecretStore(patch: Secrets): Secrets {
     picovoiceAccessKey: cache.picovoiceAccessKey,
     remoteSshPassword: cache.remoteSshPassword,
     remoteSshPasswords: { ...(cache.remoteSshPasswords ?? {}) },
+    opencodeEnv: { ...(cache.opencodeEnv ?? {}) },
   };
 
   // legacy single field -> providerKeys.openai
@@ -105,6 +109,15 @@ export function saveSecretStore(patch: Secrets): Secrets {
       const v = (val ?? "").trim();
       if (v) next.remoteSshPasswords[id] = v;
       else delete next.remoteSshPasswords[id];
+    }
+  }
+  if (patch.opencodeEnv && typeof patch.opencodeEnv === "object") {
+    next.opencodeEnv = next.opencodeEnv ?? {};
+    for (const [name, val] of Object.entries(patch.opencodeEnv)) {
+      if (!/^[A-Z][A-Z0-9_]{1,80}$/.test(name)) continue;
+      const v = (val ?? "").trim();
+      if (v) next.opencodeEnv[name] = v;
+      else delete next.opencodeEnv[name];
     }
   }
 

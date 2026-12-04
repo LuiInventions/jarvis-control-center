@@ -5,6 +5,7 @@ import { Check, FolderOpen, Save, Server, Sparkles, Terminal } from "lucide-reac
 import type { LucideIcon } from "lucide-react";
 import { Badge, Button, Card, Input, Spinner } from "../ui";
 import { THEMES } from "@/lib/themes";
+import LocalAiSettings from "./LocalAiSettings";
 
 interface CodeCliOpt {
   id: string;
@@ -21,6 +22,8 @@ interface PublicConfig {
   host: string;
   port: number;
   theme?: string;
+  opencodeModel: string;
+  jarvisModel: string;
 }
 
 export default function SettingsSection() {
@@ -131,7 +134,7 @@ export default function SettingsSection() {
           <Label
             icon={Terminal}
             title="Code CLI"
-            hint="Which CLI the launcher starts. Claude Code, Grok, or ChatGPT Codex."
+            hint="Which CLI the launcher starts. Claude Code, Grok, ChatGPT Codex, or OpenCode."
           />
           <select
             value={cfg.codeCli}
@@ -152,11 +155,18 @@ export default function SettingsSection() {
           )}
           {cfg.codeClis.find((c) => c.id === cfg.codeCli)?.installed === false && (
             <p className="text-xs text-danger">
-              `{cfg.codeClis.find((c) => c.id === cfg.codeCli)?.bin}` was not found on PATH.
-              Install it before starting a session.
+              {cfg.codeCli === "opencode"
+                ? "OpenCode is not installed yet. Install it under OpenCode model below."
+                : `\`${cfg.codeClis.find((c) => c.id === cfg.codeCli)?.bin}\` was not found on PATH. Install it before starting a session.`}
             </p>
           )}
         </Card>
+
+        <LocalAiSettings
+          opencodeModel={cfg.opencodeModel ?? ""}
+          jarvisModel={cfg.jarvisModel ?? ""}
+          save={saveSettings}
+        />
 
         <Card className="space-y-3 p-5">
           <Label

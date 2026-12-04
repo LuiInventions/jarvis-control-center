@@ -6,6 +6,7 @@ import { writeSettings } from "@/lib/settings";
 import { appVersion } from "@/lib/version";
 import { isThemeId, type ThemeId } from "@/lib/themes";
 import { warmCodeCli } from "@/lib/server/cli-warm";
+import { localTagOf, opencodeModelRef } from "@/lib/local-models";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,8 @@ export async function POST(req: NextRequest) {
     launcherLocalPath?: string;
     reaDir?: string;
     theme?: string;
+    opencodeModel?: string;
+    jarvisModel?: string;
     /** Sent by the setup screen on "Loslegen" — stamps this app version. */
     setupComplete?: boolean;
   };
@@ -44,7 +47,25 @@ export async function POST(req: NextRequest) {
     launcherLocalPath?: string;
     reaDir?: string;
     theme?: ThemeId;
+    opencodeModel?: string;
+    jarvisModel?: string;
   } = {};
+
+  // "" clears the choice (writeSettings drops empty values).
+  if (typeof body.opencodeModel === "string") {
+    const v = body.opencodeModel.trim();
+    if (v && !opencodeModelRef(v)) {
+      return Response.json({ error: `Unknown OpenCode model: ${v}` }, { status: 400 });
+    }
+    patch.opencodeModel = v;
+  }
+  if (typeof body.jarvisModel === "string") {
+    const v = body.jarvisModel.trim();
+    if (v && !localTagOf(v)) {
+      return Response.json({ error: `Unknown Jarvis model: ${v}` }, { status: 400 });
+    }
+    patch.jarvisModel = v;
+  }
 
   if (typeof body.projectsDir === "string") {
     const dir = body.projectsDir.trim();

@@ -209,7 +209,7 @@ function prepareSession(input: SessionStartInput): PreparedSession {
   const where = input.where === "remote" ? "remote" : "local";
   const cliId = where === "remote" ? input.cli?.trim() || getConfig().codeCli : getConfig().codeCli;
   if (!isCodeCliId(cliId)) {
-    throw new ActionError(`Unknown code CLI "${input.cli}". Use claude, grok, or codex.`);
+    throw new ActionError(`Unknown code CLI "${input.cli}". Use claude, grok, codex, or opencode.`);
   }
   const spec = getCodeCli(cliId);
   if (input.model && !normalizeCliOption(cliId, "model", input.model)) {
