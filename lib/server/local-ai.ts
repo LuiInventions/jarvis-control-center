@@ -253,8 +253,9 @@ export function startOpencodeInstall(): InstallJob {
       fs.copyFileSync(exe, target);
       forgetCliBin("opencode");
       if (!resolveOpencodeBin()) throw new Error("OpenCode was unpacked but not found.");
-      job.detail = "Adding OpenCode to PATH";
-      await ensureOnUserPath(path.dirname(target));
+      // The installer puts this folder on the user's PATH (build/installer.nsh).
+      // The app itself never edits PATH: a desktop app launching PowerShell to
+      // change PATH is what antivirus exploit protection blocks.
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -263,39 +264,13 @@ export function startOpencodeInstall(): InstallJob {
 
 /**
  * Everything OpenCode needs, installed in the background: the OpenCode binary
- * (added to the user's PATH) and Ollama for local models. Called when OpenCode
- * is chosen and on startup while it is the code CLI. Safe to call repeatedly.
+ * and Ollama for local models. Called when OpenCode is chosen and on startup
+ * while it is the code CLI. Safe to call repeatedly.
  */
 export function ensureOpencodeStack(): void {
   if (process.platform !== "win32") return;
-  if (fs.existsSync(managedOpencodePath())) {
-    void ensureOnUserPath(path.dirname(managedOpencodePath()));
-  } else if (!resolveOpencodeBin()) {
-    startOpencodeInstall();
-  }
+  if (!resolveOpencodeBin()) startOpencodeInstall();
   if (!resolveOllamaBin()) startOllamaInstall();
-}
-
-/** Append `dir` to the per-user PATH (no admin) and to this process's PATH. */
-async function ensureOnUserPath(dir: string): Promise<void> {
-  if (process.platform !== "win32") return;
-  const has = (value: string | undefined) =>
-    (value ?? "").split(";").some((p) => p.trim().replace(/\\+$/, "").toLowerCase() === dir.toLowerCase());
-  if (has(process.env.PATH)) return;
-  // The folder is passed through the environment so no quoting can break it.
-  const script =
-    "$d = $env:JCC_PATH_DIR; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not $p) { $p = '' }; " +
-    "$parts = $p -split ';' | ForEach-Object { $_.Trim().TrimEnd('\\').ToLower() }; " +
-    "if ($parts -notcontains $d.ToLower()) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d).TrimStart(';'), 'User') }";
-  await new Promise<void>((resolve) => {
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { windowsHide: true, timeout: 60_000, env: { ...process.env, JCC_PATH_DIR: dir } },
-      () => resolve(),
-    );
-  });
-  process.env.PATH = `${process.env.PATH ?? ""};${dir}`;
 }
 
 /* ------------------------------------------------------------------ Status */

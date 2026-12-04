@@ -5,6 +5,13 @@ follow `package.json`. From 1.9.6 each `v*` tag publishes
 `jarvis-control-center-Setup-<version>.exe`. Earlier installers were named
 `cc-control-center-Setup-<version>.exe`.
 
+## 1.10.2 — 2026-12-04
+
+### Antivirus
+
+- 1.10.1 started PowerShell at launch to add OpenCode to PATH. Kaspersky's exploit protection blocked that as `PDM:Exploit.Win32.Generic` and removed `Jarvis Control Center.exe`. The app no longer starts PowerShell for this.
+- The installer adds the OpenCode folder to your user PATH instead, and the uninstaller removes it. An update keeps it.
+
 ## 1.10.1 — 2026-12-04
 
 ### Setup

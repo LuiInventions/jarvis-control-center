@@ -88,6 +88,9 @@ nsis:
   # it keeps installs from requiring admin rights.
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # Adds the app's OpenCode folder to the per-user PATH on install and removes
+  # it on uninstall. The app itself never edits PATH (see the file).
+  include: build/installer.nsh
   # Default packaging is a non-solid 7z at LZMA level 9, built so electron-updater
   # can download a blockmap. This app has no auto-updater, and that 7z is extracted
   # into a temp directory and then copied file by file. Zip/deflate is extracted
