@@ -48,7 +48,7 @@ export function useLocalModels() {
     return () => clearInterval(timer);
   }, [busy, refresh]);
 
-  const start = useCallback(async (body: { action: "model"; tag: string } | { action: "ollama" | "opencode" }) => {
+  const start = useCallback(async (body: { action: "model"; tag: string } | { action: "ollama" | "opencode" | "stack" }) => {
     setError(null);
     try {
       const res = await fetch("/api/local-models", {
@@ -67,6 +67,8 @@ export function useLocalModels() {
   const job = useCallback((id: string) => status?.jobs.find((j) => j.id === id), [status]);
   const installModel = useCallback((tag: string) => start({ action: "model", tag }), [start]);
   const installOpencode = useCallback(() => start({ action: "opencode" }), [start]);
+  /** OpenCode and Ollama in the background, whatever is missing. */
+  const installStack = useCallback(() => start({ action: "stack" }), [start]);
 
   return {
     status,
@@ -74,8 +76,10 @@ export function useLocalModels() {
     refresh,
     installModel,
     installOpencode,
+    installStack,
     modelJob: (tag: string) => job(`model:${tag}`),
     opencodeJob: () => job("opencode"),
+    ollamaJob: () => job("ollama"),
   };
 }
 

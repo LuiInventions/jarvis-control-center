@@ -5,6 +5,15 @@ follow `package.json`. From 1.9.6 each `v*` tag publishes
 `jarvis-control-center-Setup-<version>.exe`. Earlier installers were named
 `cc-control-center-Setup-<version>.exe`.
 
+## 1.10.1 — 2026-12-04
+
+### Setup
+
+- The suggested projects folder is created when it does not exist yet. Setup no longer stops with "Folder does not exist".
+- Choosing OpenCode starts installing OpenCode and Ollama in the background right away, on the setup screen, in Settings, and on startup while OpenCode is the code CLI. Nothing has to be installed beforehand.
+- OpenCode is added to your user PATH, so `opencode` also works in a terminal.
+- The model step shows the Ollama install next to OpenCode. A model install started while Ollama is still installing shows that progress.
+
 ## 1.10.0 — 2026-12-04
 
 ### OpenCode and local models

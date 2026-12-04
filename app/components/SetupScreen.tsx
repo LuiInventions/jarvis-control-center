@@ -6,7 +6,7 @@ import type { LucideIcon } from "lucide-react";
 import { localTagOf } from "@/lib/local-models";
 import { LocalModelList } from "./ModelPicker";
 import { Button, Card, Input } from "./ui";
-import { useLocalModels } from "./use-local-models";
+import { useLocalModels, type LocalModels } from "./use-local-models";
 
 interface CodeCliOpt {
   id: string;
@@ -50,10 +50,16 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
   // Step two installs OpenCode on its own; the user only picks a model.
   const ocMissing = local.status ? !local.status.opencode.installed : false;
   const ocJobStatus = local.opencodeJob()?.status;
-  const { installOpencode } = local;
+  const { installStack } = local;
   useEffect(() => {
-    if (step === "model" && ocMissing && !ocJobStatus) void installOpencode();
-  }, [step, ocMissing, ocJobStatus, installOpencode]);
+    if (step === "model" && ocMissing && !ocJobStatus) void installStack();
+  }, [step, ocMissing, ocJobStatus, installStack]);
+
+  const chooseCli = (id: string) => {
+    setCodeCli(id);
+    // Start downloading OpenCode and Ollama while the user is still on this page.
+    if (id === "opencode") void installStack();
+  };
 
   // The first model that finishes installing becomes the choice.
   const installed = (local.status?.models ?? []).filter((m) => m.installed);
@@ -143,6 +149,7 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
               <span className="text-blue-300">{ocJob?.detail ?? "Installing OpenCode…"}</span>
             )}
           </div>
+          <OllamaLine local={local} />
         </Card>
 
         {(error || local.error) && <p className="text-sm text-danger">{error || local.error}</p>}
@@ -203,7 +210,7 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
               <button
                 key={c.id}
                 type="button"
-                onClick={() => setCodeCli(c.id)}
+                onClick={() => chooseCli(c.id)}
                 className={`cursor-pointer rounded-md border px-3 py-2 text-left transition-colors ${
                   codeCli === c.id
                     ? "border-accent bg-surface"
@@ -214,7 +221,11 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
                 {c.hint && <div className="text-xs text-faint">{c.hint}</div>}
                 {!c.installed &&
                   (c.id === "opencode" ? (
-                    <div className="text-xs text-blue-300">Installed for you in the next step</div>
+                    <div className="text-xs text-blue-300">
+                      {codeCli === "opencode"
+                        ? "Installing OpenCode and Ollama in the background…"
+                        : "OpenCode and Ollama are installed for you"}
+                    </div>
                   ) : (
                     <div className="text-xs text-danger">`{c.bin}` is not on PATH</div>
                   ))}
@@ -237,6 +248,31 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
         {codeCli === "opencode" ? "Next: choose a model" : "Get started"}
       </Button>
     </Frame>
+  );
+}
+
+function OllamaLine({ local }: { local: LocalModels }) {
+  const job = local.ollamaJob();
+  const ollama = local.status?.ollama;
+  if (!ollama) return null;
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <Cpu className="size-3.5 text-faint" />
+      {ollama.installed && job?.status !== "running" ? (
+        <span className="flex items-center gap-1 text-running">
+          <Check className="size-3.5" /> Ollama is installed
+        </span>
+      ) : job?.status === "error" ? (
+        <span className="text-danger">Ollama: {job.error}</span>
+      ) : job?.status === "running" ? (
+        <span className="text-blue-300">
+          {job.detail}
+          {job.progress != null ? ` · ${Math.round(job.progress * 100)}%` : ""}
+        </span>
+      ) : (
+        <span className="text-faint">Ollama is installed with the first model</span>
+      )}
+    </div>
   );
 }
 

@@ -156,7 +156,7 @@ export default function SettingsSection() {
           {cfg.codeClis.find((c) => c.id === cfg.codeCli)?.installed === false && (
             <p className="text-xs text-danger">
               {cfg.codeCli === "opencode"
-                ? "OpenCode is not installed yet. Install it under OpenCode model below."
+                ? "OpenCode and Ollama are being installed in the background. Progress shows under OpenCode model below."
                 : `\`${cfg.codeClis.find((c) => c.id === cfg.codeCli)?.bin}\` was not found on PATH. Install it before starting a session.`}
             </p>
           )}

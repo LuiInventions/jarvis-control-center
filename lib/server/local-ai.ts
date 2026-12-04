@@ -36,6 +36,8 @@ export interface InstallJob {
 const g = globalThis as unknown as {
   __jcc_jobs?: Map<string, InstallJob>;
   __jcc_ollama_install?: Promise<void> | null;
+  /** Job that runs the Ollama installer and carries its progress. */
+  __jcc_ollama_owner?: string;
   __jcc_ollama_start?: Promise<boolean> | null;
 };
 const jobs = (g.__jcc_jobs ??= new Map<string, InstallJob>());
@@ -83,6 +85,9 @@ export async function ollamaUp(): Promise<boolean> {
 export function ensureOllama(): Promise<boolean> {
   g.__jcc_ollama_start ??= (async () => {
     if (await ollamaUp()) return true;
+    // Never start ollama.exe while its installer is still writing files: the
+    // running process locks them and the silent installer hangs.
+    if (g.__jcc_ollama_install) return false;
     const bin = resolveOllamaBin();
     if (!bin) return false;
     try {
@@ -114,6 +119,7 @@ export async function ollamaModelNames(): Promise<Set<string>> {
 }
 
 function installOllamaOnce(job: InstallJob): Promise<void> {
+  if (!g.__jcc_ollama_install) g.__jcc_ollama_owner = job.id;
   g.__jcc_ollama_install ??= (async () => {
     if (process.platform !== "win32") {
       throw new Error("Install Ollama from ollama.com, then try again.");
@@ -143,7 +149,9 @@ function installOllamaOnce(job: InstallJob): Promise<void> {
 
 export function startOllamaInstall(): InstallJob {
   return startJob("ollama", async (job) => {
-    if (!resolveOllamaBin()) await installOllamaOnce(job);
+    const pending = g.__jcc_ollama_install;
+    if (pending) await mirrorJob(pending, job, g.__jcc_ollama_owner ?? "ollama");
+    else if (!resolveOllamaBin()) await installOllamaOnce(job);
     job.detail = "Starting Ollama";
     if (!(await ensureOllama())) throw new Error("Ollama did not start.");
   });
@@ -157,7 +165,9 @@ export function startModelInstall(tag: string): InstallJob {
   const model = getLocalModel(tag);
   if (!model) throw new Error(`Unknown model: ${tag}`);
   return startJob(`model:${tag}`, async (job) => {
-    if (!resolveOllamaBin()) await installOllamaOnce(job);
+    const pending = g.__jcc_ollama_install;
+    if (pending) await mirrorJob(pending, job, g.__jcc_ollama_owner ?? "ollama");
+    else if (!resolveOllamaBin()) await installOllamaOnce(job);
     job.progress = null;
     job.detail = "Starting Ollama";
     if (!(await ensureOllama())) throw new Error("Ollama did not start.");
@@ -243,10 +253,49 @@ export function startOpencodeInstall(): InstallJob {
       fs.copyFileSync(exe, target);
       forgetCliBin("opencode");
       if (!resolveOpencodeBin()) throw new Error("OpenCode was unpacked but not found.");
+      job.detail = "Adding OpenCode to PATH";
+      await ensureOnUserPath(path.dirname(target));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+}
+
+/**
+ * Everything OpenCode needs, installed in the background: the OpenCode binary
+ * (added to the user's PATH) and Ollama for local models. Called when OpenCode
+ * is chosen and on startup while it is the code CLI. Safe to call repeatedly.
+ */
+export function ensureOpencodeStack(): void {
+  if (process.platform !== "win32") return;
+  if (fs.existsSync(managedOpencodePath())) {
+    void ensureOnUserPath(path.dirname(managedOpencodePath()));
+  } else if (!resolveOpencodeBin()) {
+    startOpencodeInstall();
+  }
+  if (!resolveOllamaBin()) startOllamaInstall();
+}
+
+/** Append `dir` to the per-user PATH (no admin) and to this process's PATH. */
+async function ensureOnUserPath(dir: string): Promise<void> {
+  if (process.platform !== "win32") return;
+  const has = (value: string | undefined) =>
+    (value ?? "").split(";").some((p) => p.trim().replace(/\\+$/, "").toLowerCase() === dir.toLowerCase());
+  if (has(process.env.PATH)) return;
+  // The folder is passed through the environment so no quoting can break it.
+  const script =
+    "$d = $env:JCC_PATH_DIR; $p = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not $p) { $p = '' }; " +
+    "$parts = $p -split ';' | ForEach-Object { $_.Trim().TrimEnd('\\').ToLower() }; " +
+    "if ($parts -notcontains $d.ToLower()) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d).TrimStart(';'), 'User') }";
+  await new Promise<void>((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, timeout: 60_000, env: { ...process.env, JCC_PATH_DIR: dir } },
+      () => resolve(),
+    );
+  });
+  process.env.PATH = `${process.env.PATH ?? ""};${dir}`;
 }
 
 /* ------------------------------------------------------------------ Status */
@@ -259,7 +308,8 @@ export interface LocalAiStatus {
 }
 
 export async function localAiStatus(): Promise<LocalAiStatus> {
-  const installed = resolveOllamaBin() !== null;
+  // ollama.exe appears on disk before its installer finishes; that is not installed yet.
+  const installed = resolveOllamaBin() !== null && !g.__jcc_ollama_install;
   let running = await ollamaUp();
   // Installed but stopped (e.g. after a reboot without the tray app): start it
   // so the installed models can be listed.
@@ -274,6 +324,24 @@ export async function localAiStatus(): Promise<LocalAiStatus> {
 }
 
 /* ----------------------------------------------------------------- helpers */
+
+/** Show another job's progress (e.g. the Ollama install) on `job` until `work` settles. */
+async function mirrorJob(work: Promise<void>, job: InstallJob, sourceId: string): Promise<void> {
+  const copy = () => {
+    const src = jobs.get(sourceId);
+    if (src) {
+      job.progress = src.progress;
+      job.detail = src.detail;
+    }
+  };
+  copy();
+  const timer = setInterval(copy, 500);
+  try {
+    await work;
+  } finally {
+    clearInterval(timer);
+  }
+}
 
 async function download(url: string, dest: string, onProgress: (done: number, total: number) => void) {
   trustSystemCertificates();

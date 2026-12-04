@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import {
+  ensureOpencodeStack,
   localAiStatus,
   startModelInstall,
   startOllamaInstall,
@@ -25,6 +26,8 @@ export async function POST(req: NextRequest) {
     if (body.action === "model" && typeof body.tag === "string") startModelInstall(body.tag);
     else if (body.action === "ollama") startOllamaInstall();
     else if (body.action === "opencode") startOpencodeInstall();
+    // OpenCode + Ollama in the background, whatever is still missing.
+    else if (body.action === "stack") ensureOpencodeStack();
     else return Response.json({ error: "Unknown action." }, { status: 400 });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 400 });
