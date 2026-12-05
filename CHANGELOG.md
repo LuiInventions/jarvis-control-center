@@ -5,6 +5,10 @@ follow `package.json`. From 1.9.6 each `v*` tag publishes
 `jarvis-control-center-Setup-<version>.exe`. Earlier installers were named
 `cc-control-center-Setup-<version>.exe`.
 
+## 1.10.4 — 2026-12-05
+
+- Jarvis retries a local Ollama chat request on the CPU if the CUDA runner crashes. Tool calls and their results are preserved.
+
 ## 1.10.2 — 2026-12-04
 
 ### Antivirus

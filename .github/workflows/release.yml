@@ -64,4 +64,4 @@ jobs:
           $assets = @($full) + @($stub) + @($pkg) | ForEach-Object { $_.FullName }
           gh release create "$env:GITHUB_REF_NAME" $assets `
             --title "Jarvis Control Center $env:GITHUB_REF_NAME" `
-            --notes "Windows x64 build of Jarvis Control Center ($env:GITHUB_REF_NAME). Ink is the default theme. The welcome screen lets you select your coding CLI and download it on demand. SSH connections check the server and prepare the selected CLI. The Update dialog can discard pending local changes with a recovery copy. Web-Setup uses the .nsis.7z package."
+            --notes "Windows x64 hotfix for local models in Jarvis. If the Ollama GPU runner crashes with a CUDA error, Jarvis retries the request on the CPU and keeps the conversation and tool results. The Web-Setup uses the .nsis.7z package."

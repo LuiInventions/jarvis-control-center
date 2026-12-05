@@ -12,7 +12,8 @@ import { jarvisSystemPrompt, type JarvisToolSpec } from "./prompt";
 import { trustSystemCertificates } from "../system-ca";
 import { getLocalModel, localTagOf, runtimeName } from "../../local-models";
 import { readSettings } from "../../settings";
-import { ensureOllama, OLLAMA_URL } from "../local-ai";
+import { ensureOllama } from "../local-ai";
+import { callOllama, OllamaChatError } from "./ollama";
 import { runToolLoop, type JarvisToolNote, type LoopEvent, type LoopItem, type ModelStep } from "./turn";
 
 export { JARVIS_MODEL, JARVIS_MODEL_LABEL, JARVIS_REASONING, JARVIS_KEY_MISSING };
@@ -87,8 +88,6 @@ export function jarvisModelLabel(): string {
 interface ModelTarget {
   client: OpenAI;
   model: string;
-  /** OpenAI only: Ollama ignores reasoning settings and cannot replay reasoning items. */
-  reasoning: boolean;
 }
 
 /** Store the OpenAI key used only by this chat. An empty string clears it. */
@@ -133,7 +132,10 @@ export async function askJarvis(
     saveHistory(history);
     let reasoning = "";
     const trace: JarvisTraceLine[] = [];
-    const target = localTag ? await localTarget(localTag) : lunaTarget();
+    if (localTag && !(await ensureOllama())) {
+      throw new JarvisRequestError("Ollama is not running. Install the model under Settings → Local models.");
+    }
+    const target = localTag ? { localModel: runtimeName(localTag) } : lunaTarget();
     const answer = await withMcp(url, async (client) => {
       const tools = (await listAllTools(client)).map(toSpec);
       if (tools.length === 0) {
@@ -165,7 +167,9 @@ export async function askJarvis(
           const outgoing = event.type === "reasoning" ? { ...event, text: reasoning } : event;
           onEvent?.(outgoing);
         },
-        callModel: (items, emit) => callLuna(target, prompt, functions, items, emit),
+        callModel: (items, emit) => "localModel" in target
+          ? callOllama(target.localModel, prompt, functions, items, emit)
+          : callLuna(target, prompt, functions, items, emit),
         callTool: (name, args) => callMcpTool(client, name, args),
       });
     });
@@ -178,7 +182,8 @@ export async function askJarvis(
     saveHistory(history);
     return loadJarvisHistory();
   } catch (err) {
-    const note = err instanceof JarvisRequestError ? err.message : explainAiFailure(err);
+    const note = err instanceof JarvisRequestError || err instanceof OllamaChatError
+      ? err.message : explainAiFailure(err);
     const last = history.messages[history.messages.length - 1];
     if (last?.role === "user") {
       history.messages.push(message("assistant", note));
@@ -228,22 +233,7 @@ function lunaTarget(): ModelTarget {
     timeout: 120_000,
     maxRetries: 0,
   });
-  return { client, model: JARVIS_MODEL, reasoning: true };
-}
-
-/** Ollama's OpenAI-compatible Responses endpoint on loopback. */
-async function localTarget(tag: string): Promise<ModelTarget> {
-  if (!(await ensureOllama())) {
-    throw new JarvisRequestError("Ollama is not running. Install the model under Settings → Local models.");
-  }
-  const client = new OpenAI({
-    apiKey: "ollama",
-    baseURL: `${OLLAMA_URL}/v1`,
-    // A CPU-only laptop can take minutes for the first token.
-    timeout: 900_000,
-    maxRetries: 0,
-  });
-  return { client, model: runtimeName(tag), reasoning: false };
+  return { client, model: JARVIS_MODEL };
 }
 
 async function withMcp<T>(url: string, fn: (client: Client) => Promise<T>): Promise<T> {
@@ -323,9 +313,7 @@ async function callLunaOnce(
     instructions: prompt,
     input: items.flatMap(toResponseItem),
     tools,
-    ...(target.reasoning
-      ? { reasoning: { effort: JARVIS_REASONING.effort, summary: JARVIS_REASONING.summary } }
-      : {}),
+    reasoning: { effort: JARVIS_REASONING.effort, summary: JARVIS_REASONING.summary },
     store: false,
     stream: true,
   });
@@ -344,7 +332,7 @@ async function callLunaOnce(
         return [{ id: item.call_id, name: item.name, arguments: item.arguments || "{}" }];
       });
       const carried = event.response.output.filter(
-        (item) => (target.reasoning && item.type === "reasoning") || item.type === "function_call",
+        (item) => item.type === "reasoning" || item.type === "function_call",
       );
       if (!text) text = event.response.output_text ?? "";
       return { text, calls, carried };

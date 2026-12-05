@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { explainAiFailure } from "../openai";
 import { JARVIS_MODEL, JARVIS_REASONING } from "../server/jarvis/model";
 import { jarvisSystemPrompt } from "../server/jarvis/prompt";
 import { trustSystemCertificates } from "../server/system-ca";
 import { runToolLoop } from "../server/jarvis/turn";
+import { callOllama } from "../server/jarvis/ollama";
 
 describe("jarvis prompt", () => {
   it("lists each tool and how to call it", () => {
@@ -58,6 +59,40 @@ describe("jarvis model", () => {
 });
 
 describe("jarvis tool loop", () => {
+  it("retries a CUDA crash on the CPU and keeps the model's tool exchange intact", async () => {
+    const ndjson = (...chunks: object[]) => new Response(chunks.map((chunk) => JSON.stringify(chunk)).join("\n"));
+    const tool = { type: "function", function: { name: "app_status", arguments: {} } };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ error: "CUDA error: PTX was compiled with an unsupported toolchain." }, { status: 500 }))
+      .mockResolvedValueOnce(ndjson({ message: { tool_calls: [tool] }, done: false }, { done: true }))
+      .mockResolvedValueOnce(ndjson({ message: { content: "Ready." }, done: true }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const callTool = vi.fn(async () => ({ text: "ready", ok: true }));
+      const reply = await runToolLoop({
+        messages: [{ role: "user", text: "Check status." }],
+        callModel: (items, emit) => callOllama("cuda-test", "Test prompt", [], items, emit),
+        callTool,
+      });
+      expect(reply.text).toBe("Ready.");
+      expect(callTool).toHaveBeenCalledExactlyOnceWith("app_status", {});
+      const payloads = fetch.mock.calls.map(([, options]) => JSON.parse(String(options?.body)));
+      expect(payloads[0]).not.toHaveProperty("options");
+      expect(payloads[1].options).toEqual({ num_gpu: 0 });
+      expect(payloads[2]).toMatchObject({
+        options: { num_gpu: 0 },
+        messages: [
+          { role: "system" },
+          { role: "user" },
+          { role: "assistant", tool_calls: [tool] },
+          { role: "tool", tool_name: "app_status", content: "ready" },
+        ],
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends the tool result back and then returns the answer", async () => {
     const seen: string[] = [];
     const result = await runToolLoop({
