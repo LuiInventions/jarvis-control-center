@@ -1,5 +1,9 @@
 import net from "node:net";
+import { deflateSync } from "node:zlib";
 import { viewFromBuffer, type FileView } from "../file-view";
+import type { CodeCliId } from "../code-clis";
+import { shellQuote } from "../remote-ssh";
+import { REMOTE_CLI_PY } from "./remote-cli-install";
 
 /**
  * One Python process on the server, started from the already authenticated ssh
@@ -21,6 +25,7 @@ s.listen(16)
 print("CCC_BROKER %d" % s.getsockname()[1], flush=True)
 lock = threading.Lock()
 sessions = {}
+${REMOTE_CLI_PY}
 
 def setsize(fd, cols, rows):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", int(rows), int(cols), 0, 0))
@@ -448,6 +453,12 @@ def handle(conn):
             conn.sendall(b"PONG\\n")
             conn.close()
             return
+        if op == "CLIS" and len(parts) == 1:
+            send_json(conn, {"paths": cli_paths()})
+            return
+        if op == "INSTALLCLI" and len(parts) == 2 and parts[1] in cli_installers:
+            send_json(conn, install_cli(parts[1]))
+            return
         if op == "SPAWN" and len(parts) == 5:
             sid = parts[1]
             cols = int(parts[2])
@@ -547,11 +558,12 @@ while True:
 /** Shell command that starts the broker on a chosen loopback port. The echoed line must not contain the result markers. */
 export function brokerLaunchCommand(port: number): string {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("bad broker port");
-  const b64 = Buffer.from(BROKER_PY, "utf8").toString("base64");
-  const run = (bin: string) =>
-    `env CCC_PORT=${port} ${bin} -c 'import base64; exec(base64.b64decode("${b64}"))'`;
-  // `||` works in bash, zsh, and fish. `if/fi` does not.
-  return `${run("python3")} || ${run("python")} || printf 'CCC_BROKER_%s\\n' MISSING`;
+  // Keep each physical line below the Unix terminal's canonical input limit.
+  const b64 = deflateSync(Buffer.from(BROKER_PY, "utf8")).toString("base64");
+  const rows = b64.match(/.{1,1200}/g)?.join("\n") ?? "";
+  const python = `import base64,zlib; exec(zlib.decompress(base64.b64decode("""${rows}""")))`;
+  const runner = 'bin=$(command -v python3 || command -v python) || { printf "CCC_BROKER_%s\\n" MISSING; exit 1; }; exec "$bin" -c "$1"';
+  return `env CCC_PORT=${port} sh -c ${shellQuote(runner)} jarvis ${shellQuote(python)}`;
 }
 
 export function brokerSource(): string {
@@ -630,6 +642,15 @@ function parseBrokerPayload<T>(line: string): T {
   return JSON.parse(line.slice(3)) as T;
 }
 
+export interface ServerCliPaths {
+  paths: Partial<Record<CodeCliId, string>>;
+  error?: string;
+}
+
+export async function inspectRemoteClis(port: number, cli?: CodeCliId): Promise<ServerCliPaths> {
+  return parseBrokerPayload(await brokerRequest(port, cli ? `INSTALLCLI ${cli}` : "CLIS", cli ? 390_000 : 12_000));
+}
+
 export async function remoteReadFile(port: number, filePath: string): Promise<FileView> {
   const b64 = Buffer.from(filePath, "utf8").toString("base64");
   const data = parseBrokerPayload<RemoteFilePayload>(await brokerRequest(port, `READ ${b64}`, 30000));
@@ -667,7 +688,7 @@ function commandLine(op: string, sid: string, extra = ""): string {
 /** Attach one remote CLI to the broker listening on 127.0.0.1:`port`. */
 export function openRemoteCli(opts: {
   port: number;
-  command: string;
+  command: string | (() => Promise<string>);
   cols: number;
   rows: number;
 }): RemoteCliHandle {
@@ -677,6 +698,8 @@ export function openRemoteCli(opts: {
   let exited = false;
   let header = true;
   const queued: string[] = [];
+  let cols = opts.cols;
+  let rows = opts.rows;
   const exit = (code: number) => {
     if (exited) return;
     exited = true;
@@ -685,9 +708,18 @@ export function openRemoteCli(opts: {
   const sock = net.connect(opts.port, "127.0.0.1");
   const decoder = new TextDecoder("utf-8");
   let headerBuf = Buffer.alloc(0);
-  const b64 = Buffer.from(opts.command, "utf8").toString("base64");
-  sock.on("connect", () => {
-    sock.write(`SPAWN ${sid} ${Math.max(2, opts.cols)} ${Math.max(1, opts.rows)} ${b64}\n`);
+  sock.on("connect", async () => {
+    try {
+      const command = typeof opts.command === "string" ? opts.command : await opts.command();
+      if (exited) return;
+      const b64 = Buffer.from(command, "utf8").toString("base64");
+      sock.write(`SPAWN ${sid} ${Math.max(2, cols)} ${Math.max(1, rows)} ${b64}\n`);
+    } catch (error) {
+      if (exited) return;
+      onData(`\r\n${(error as Error).message}\r\n`);
+      exit(1);
+      sock.destroy();
+    }
   });
   sock.on("data", (chunk: Buffer) => {
     if (!header) {
@@ -740,7 +772,9 @@ export function openRemoteCli(opts: {
       sock.write(data);
     },
     resize(columns: number, rows: number) {
-      poke(commandLine("RESIZE", sid, `${Math.max(2, columns)} ${Math.max(1, rows)}`));
+      cols = columns;
+      rows = rows;
+      if (!header && !exited) poke(commandLine("RESIZE", sid, `${Math.max(2, cols)} ${Math.max(1, rows)}`));
     },
     kill() {
       poke(commandLine("KILL", sid));

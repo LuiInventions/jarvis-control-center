@@ -7,11 +7,10 @@
 
 /*
   Jarvis Control Center — flat, quiet surfaces.
-  Dusk is the default palette. A saved theme overrides it.
+  Ink is the default palette. A saved theme overrides it.
 */
 
-:root,
-[data-theme="dusk"] {
+:root[data-theme="dusk"] {
   color-scheme: dark;
 
   --canvas: #0b0912;
@@ -32,20 +31,14 @@
   --accent-ink: #1a1428;
 
   --hud-blue: #c4b5fd;
-  --hud-glow: transparent;
   --glass-bg: rgba(18, 16, 28, 0.72);
   --glass-border: rgba(196, 181, 253, 0.14);
 
-  /* Semantic */
-  --running: #86efac; /* live session / clean git / success */
-  --running-dim: #14331f;
-  --warn: #f59e0b;
-  --danger: #ef4444;
-  --danger-hover: #f87171;
+  --running: #86efac;
   --info: #a5b4fc;
 }
 
-[data-theme="ink"] {
+:root {
   color-scheme: dark;
   --canvas: #050505;
   --elevated: #0c0c0c;
@@ -61,9 +54,14 @@
   --accent-hover: #e4e4e7;
   --accent-ink: #111111;
   --hud-blue: #d4d4d8;
+  --hud-glow: transparent;
   --glass-bg: rgba(12, 12, 12, 0.72);
   --glass-border: rgba(255, 255, 255, 0.06);
   --running: #22c55e;
+  --running-dim: #14331f;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --danger-hover: #f87171;
   --info: #38bdf8;
 }
 

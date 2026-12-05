@@ -21,6 +21,7 @@ describe("remote session broker", () => {
     expect(/CCC_BROKER \d/.test(cmd)).toBe(false);
     expect(cmd.includes("CCC_BROKER_%s")).toBe(true);
     expect(cmd.includes("CCC_PORT=33841")).toBe(true);
+    expect(cmd.split("\n").every((line) => line.length < 4096)).toBe(true);
   });
 
   // The broker uses Unix pty/fcntl. It runs on the server, not on the Windows app.

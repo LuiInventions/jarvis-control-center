@@ -96,7 +96,7 @@ describe("config (multi-provider)", () => {
 
   it("uses dusk until a theme is saved and publishes the clone folder", () => {
     const pub = getPublicConfig();
-    expect(pub.theme).toBe("dusk");
+    expect(pub.theme).toBe("ink");
     expect(pub.githubDir.endsWith(`${path.sep}github_repos`)).toBe(true);
     const pinned = path.join(os.tmpdir(), "ccc-github-repos");
     process.env.CCC_GITHUB_DIR = pinned;
@@ -104,6 +104,6 @@ describe("config (multi-provider)", () => {
     writeSettings({ theme: "ink" });
     expect(getPublicConfig().theme).toBe("ink");
     writeSettings({ theme: "not-a-theme" as "ink" });
-    expect(getPublicConfig().theme).toBe("dusk");
+    expect(getPublicConfig().theme).toBe("ink");
   });
 });

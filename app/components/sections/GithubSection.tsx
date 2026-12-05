@@ -249,6 +249,7 @@ export default function GithubSection() {
               key={r.fullName}
               repo={r}
               onOpen={revealInExplorer}
+              onUpdated={() => void load(true)}
               onSettings={() => setVisRepo(r)}
             />
           ))}
@@ -544,10 +545,12 @@ function RepoCard({
   repo,
   onOpen,
   onSettings,
+  onUpdated,
 }: {
   repo: StoredRepo;
   onOpen: (path: string) => void;
   onSettings: () => void;
+  onUpdated: () => void;
 }) {
   const ready = repo.cloneStatus === "cloned";
   const [confirming, setConfirming] = useState(false);
@@ -616,7 +619,7 @@ function RepoCard({
         </Button>
       </div>
       {confirming && (
-        <UpdateModal repo={repo} onClose={() => setConfirming(false)} />
+        <UpdateModal repo={repo} onClose={() => setConfirming(false)} onUpdated={onUpdated} />
       )}
     </div>
   );
@@ -642,11 +645,17 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
  * Confirmation window for the Update button: lists the files that would be
  * pushed, then commits + pushes them only after the user confirms.
  */
-function UpdateModal({ repo, onClose }: { repo: StoredRepo; onClose: () => void }) {
+function UpdateModal({ repo, onClose, onUpdated }: {
+  repo: StoredRepo;
+  onClose: () => void;
+  onUpdated: () => void;
+}) {
   const [loading, setLoading] = useState(true);
   const [files, setFiles] = useState<ChangedFile[]>([]);
   const [branch, setBranch] = useState<string | null>(null);
-  const [pushing, setPushing] = useState(false);
+  const [commits, setCommits] = useState(0);
+  const [busy, setBusy] = useState<"push" | "discard" | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -665,6 +674,7 @@ function UpdateModal({ repo, onClose }: { repo: StoredRepo; onClose: () => void 
         else {
           setFiles(d.files ?? []);
           setBranch(d.branch ?? null);
+          setCommits(d.commits ?? 0);
         }
       } catch (e) {
         if (alive) setErr((e as Error).message);
@@ -677,26 +687,30 @@ function UpdateModal({ repo, onClose }: { repo: StoredRepo; onClose: () => void 
     };
   }, [repo.fullName]);
 
-  const push = async () => {
-    setPushing(true);
+  const update = async (action: "push" | "discard") => {
+    setBusy(action);
     setErr(null);
     try {
       const r = await fetch("/api/github/update", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fullName: repo.fullName }),
+        body: JSON.stringify({ fullName: repo.fullName, branch, discard: action === "discard" }),
       });
       const d = await r.json();
       if (d.error) setErr(d.error);
-      else setDone(d.message ?? "Updated ✓");
+      else {
+        setDone(d.message ?? "Updated");
+        setConfirmDiscard(false);
+        onUpdated();
+      }
     } catch (e) {
       setErr((e as Error).message);
     } finally {
-      setPushing(false);
+      setBusy(null);
     }
   };
 
-  const nothing = !loading && files.length === 0;
+  const nothing = !loading && files.length === 0 && commits === 0;
 
   return (
     <Modal title={`Update · ${repo.name}`} onClose={onClose}>
@@ -718,7 +732,11 @@ function UpdateModal({ repo, onClose }: { repo: StoredRepo; onClose: () => void 
             </div>
           ) : nothing ? (
             <div className="px-4 py-8 text-center text-sm text-muted">
-            No changes to push.
+              No changes to push.
+            </div>
+          ) : files.length === 0 ? (
+            <div className="px-4 py-8 text-center text-sm text-muted">
+              {commits} local {commits === 1 ? "commit" : "commits"} with no net file changes.
             </div>
           ) : (
             <ul className="divide-y divide-line">
@@ -744,22 +762,43 @@ function UpdateModal({ repo, onClose }: { repo: StoredRepo; onClose: () => void 
         {!loading && !nothing && (
           <p className="text-[11px] text-faint">
           {files.length} {files.length === 1 ? "file" : "files"}
+            {commits > 0 && ` · ${commits} unpushed ${commits === 1 ? "commit" : "commits"}`}
+          </p>
+        )}
+        {confirmDiscard && (
+          <p className="text-xs text-warn">
+            Remove the pending edits and commits from this local branch? Jarvis keeps a local recovery copy.
           </p>
         )}
         {done && <p className="text-xs text-accent">{done}</p>}
         {err && <p className="text-xs text-danger">{err}</p>}
       </div>
       <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" disabled={busy !== null} onClick={confirmDiscard ? () => setConfirmDiscard(false) : onClose}>
           {done ? "Close" : "Cancel"}
         </Button>
-        {!done && (
+        {!done && !confirmDiscard && (
+          <Button
+            variant="secondary"
+            className="text-danger"
+            onClick={() => setConfirmDiscard(true)}
+            disabled={loading || nothing || !branch || busy !== null}
+          >
+            Discard local changes
+          </Button>
+        )}
+        {!done && confirmDiscard && (
+          <Button variant="secondary" className="text-danger" onClick={() => void update("discard")} loading={busy === "discard"}>
+            Confirm discard
+          </Button>
+        )}
+        {!done && !confirmDiscard && (
           <Button
             variant="primary"
             icon={UploadCloud}
-            onClick={push}
-            loading={pushing}
-            disabled={loading || nothing}
+            onClick={() => void update("push")}
+            loading={busy === "push"}
+            disabled={loading || nothing || busy !== null}
           >
           Push
           </Button>

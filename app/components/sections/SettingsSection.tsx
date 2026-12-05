@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, FolderOpen, Save, Server, Sparkles, Terminal } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Badge, Button, Card, Input, Spinner } from "../ui";
-import { THEMES } from "@/lib/themes";
+import { DEFAULT_THEME, THEMES } from "@/lib/themes";
 import LocalAiSettings from "./LocalAiSettings";
 
 interface CodeCliOpt {
@@ -96,7 +96,7 @@ export default function SettingsSection() {
           />
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {THEMES.map((theme) => {
-              const on = (cfg.theme || "dusk") === theme.id;
+              const on = (cfg.theme || DEFAULT_THEME) === theme.id;
               return (
                 <button
                   key={theme.id}

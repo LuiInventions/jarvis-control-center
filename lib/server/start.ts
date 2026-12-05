@@ -8,7 +8,6 @@ import { handleLocalStream, isLocalStream } from "./local-transfer-http";
 import { handleRemoteTransfer, isRemoteTransfer } from "./remote-transfer-http";
 import { startUsagePoller } from "./usage-poller";
 import { warmCodeCli } from "./cli-warm";
-import { ensureOpencodeStack } from "./local-ai";
 import { handleMcp, isMcpRequest } from "./mcp/http";
 import { publishMcpEndpoint, unpublishMcpEndpoint } from "./mcp/endpoint";
 import { trustSystemCertificates } from "./system-ca";
@@ -100,7 +99,6 @@ export async function startServer(
       }
       startUsagePoller();
       warmCodeCli();
-      if (getConfig().codeCli === "opencode") ensureOpencodeStack();
       resolve();
     });
   });

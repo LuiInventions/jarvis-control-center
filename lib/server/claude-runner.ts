@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { WebSocket } from "ws";
 import { getConfig } from "../config";
 import { spawnEnv } from "../code-clis";
-import { resolveCliBin } from "./cli-bin";
+import { resolveCodeCliBin } from "./cli-bin";
 import { saveLauncherSession, type LauncherSession } from "../launcher-store";
 import { normalizeModel, normalizeEffort } from "../launcher-config";
 import { recordRateLimit, getUsage, isBlocked } from "../usage-store";
@@ -17,7 +17,7 @@ import { recordRateLimit, getUsage, isBlocked } from "../usage-store";
 export function resolveClaudeBin(): string {
   const configured = getConfig().claudeBin;
   if (configured && configured !== "claude") return configured;
-  return resolveCliBin("claude") ?? "claude";
+  return resolveCodeCliBin("claude") ?? "claude";
 }
 
 interface Live {

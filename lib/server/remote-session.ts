@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import * as pty from "node-pty";
+import { spawnPty } from "./pty";
+import type { IPty } from "node-pty";
 import type { WebSocket } from "ws";
-import { brokerLaunchCommand } from "./remote-broker";
+import { brokerLaunchCommand, inspectRemoteClis, type ServerCliPaths } from "./remote-broker";
+import { getCodeCli, type CodeCliId } from "../code-clis";
+import { getConfig } from "../config";
 import { readSettings, writeSettings, type RemoteServerRecord } from "../settings";
 import { readSecrets, writeSecrets } from "../secrets";
 import {
@@ -63,11 +66,15 @@ interface Live {
   host: string;
   knownHosts: string;
   sshBin: string;
-  login: pty.IPty | null;
+  login: IPty | null;
   /** Local end of the -L forward. Set before ssh starts. */
   brokerLocal: number;
   /** Remote broker port, chosen before ssh starts so -L can name it. */
   brokerRemote: number;
+  selectedCli: CodeCliId;
+  cliPaths: ServerCliPaths["paths"];
+  cliSetup: RemotePublicStatus["cliSetup"];
+  cliJobs: Map<CodeCliId, Promise<string>>;
 }
 
 interface PendingSave {
@@ -87,7 +94,7 @@ const g = globalThis as unknown as {
     live: Live | null;
     /** Login still in progress. Not the remote working directory. */
     pending: Live | null;
-    loginPty: pty.IPty | null;
+    loginPty: IPty | null;
     otpWait: ((code: string | null) => void) | null;
     passwordWait: ((code: string | null) => void) | null;
     pendingId: string;
@@ -210,6 +217,8 @@ export function remoteStatus(): RemotePublicStatus {
   const current = servers.find((s) => s.id === serverId);
   return {
     connected: Boolean(live),
+    codeClis: Object.keys(live?.cliPaths ?? {}) as CodeCliId[],
+    cliSetup: live?.cliSetup ?? null,
     connecting: state.connecting,
     host: active?.host || "",
     user: active?.user || "",
@@ -324,7 +333,7 @@ export function handleRemoteLoginWs(ws: WebSocket): void {
   });
 }
 
-function killPty(term: pty.IPty | null): void {
+function killPty(term: IPty | null): void {
   if (!term) return;
   try {
     term.kill();
@@ -357,6 +366,49 @@ function freePort(): Promise<number> {
 export function remoteBrokerPort(): number | null {
   const port = hub().live?.brokerLocal ?? 0;
   return port > 0 ? port : null;
+}
+
+export function prepareRemoteCli(cli: CodeCliId, port: number): Promise<string> {
+  const live = hub().live;
+  if (!live || live.brokerLocal !== port) return Promise.reject(new Error("SSH connection closed."));
+  const current = live.cliJobs.get(cli);
+  if (current) return current;
+  const update = (state: NonNullable<RemotePublicStatus["cliSetup"]>["state"], error?: string) => {
+    if (live.selectedCli === cli && hub().live === live) live.cliSetup = { cli, state, error };
+  };
+  const work = (async () => {
+    update("checking");
+    const scan = await inspectRemoteClis(port);
+    if (hub().live !== live) throw new Error("SSH connection closed.");
+    live.cliPaths = scan.paths;
+    if (!live.cliPaths[cli]) {
+      update("installing");
+      const installed = await inspectRemoteClis(port, cli);
+      if (hub().live !== live) throw new Error("SSH connection closed.");
+      live.cliPaths = installed.paths;
+      if (installed.error) throw new Error(installed.error);
+    }
+    const binary = live.cliPaths[cli];
+    if (!binary) throw new Error("The executable is missing after setup.");
+    update("ready");
+    return binary;
+  })().catch((error: Error) => {
+    const message = `${getCodeCli(cli).label} on the server: ${error.message}`;
+    update("error", message);
+    throw new Error(message);
+  }).finally(() => live.cliJobs.delete(cli));
+  live.cliJobs.set(cli, work);
+  return work;
+}
+
+export function selectRemoteCli(cli: CodeCliId): RemotePublicStatus {
+  const live = hub().live;
+  if (live) {
+    if (live.selectedCli !== cli) live.cliSetup = { cli, state: "checking" };
+    live.selectedCli = cli;
+    void prepareRemoteCli(cli, live.brokerLocal).catch(() => {});
+  }
+  return remoteStatus();
 }
 
 function pingOnce(port: number): Promise<void> {
@@ -511,6 +563,7 @@ export async function beginRemote(input: {
   host: string;
   user: string;
   dir: string;
+  cli?: CodeCliId;
 }): Promise<RemotePublicStatus> {
   const state = hub();
   if (state.connecting || state.live) return remoteStatus();
@@ -570,10 +623,14 @@ export async function beginRemote(input: {
     login: null,
     brokerLocal: localPort,
     brokerRemote: remotePort,
+    selectedCli: input.cli ?? getConfig().codeCli,
+    cliPaths: {},
+    cliSetup: null,
+    cliJobs: new Map(),
   };
 
   try {
-    live.login = pty.spawn(
+    live.login = spawnPty(
       tools.ssh,
       [
         "-tt",
@@ -837,6 +894,7 @@ function runAuth(my: number, live: Live): void {
       current.needsOtp = false;
       current.needsPassword = false;
       current.error = "";
+      void prepareRemoteCli(live.selectedCli, live.brokerLocal).catch(() => {});
       const save = current.pendingSave;
       if (save) {
         rememberLogin({

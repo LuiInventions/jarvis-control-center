@@ -1,8 +1,10 @@
 import type { NextRequest } from "next/server";
+import { isCodeCliId } from "@/lib/code-clis";
 import {
   beginRemote,
   disconnectRemote,
   remoteStatus,
+  selectRemoteCli,
   setRemoteDir,
   submitRemoteOtp,
   submitRemotePassword,
@@ -24,6 +26,13 @@ export async function POST(req: NextRequest) {
   }
   // Do not log `body`: it can contain the SSH password and a 2FA code.
   const action = typeof body.action === "string" ? body.action : "";
+
+  if (action === "cli") {
+    if (!req.headers.get("content-type")?.startsWith("application/json") || !isCodeCliId(body.cli)) {
+      return Response.json({ error: "Unknown coding CLI." }, { status: 400 });
+    }
+    return Response.json(selectRemoteCli(body.cli));
+  }
 
   if (action === "disconnect") {
     await disconnectRemote();
@@ -60,6 +69,7 @@ export async function POST(req: NextRequest) {
     host: typeof body.host === "string" ? body.host : "",
     user: typeof body.user === "string" ? body.user : "",
     dir: typeof body.dir === "string" ? body.dir : "",
+    cli: isCodeCliId(body.cli) ? body.cli : undefined,
   });
   if (status.error && !status.connecting) return Response.json(status, { status: 400 });
   return Response.json(status);

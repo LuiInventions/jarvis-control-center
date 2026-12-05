@@ -12,6 +12,7 @@ import {
   parseDiffNameStatus,
   gitPushPreview,
   gitCommitAll,
+  gitDiscardPendingFromOrigin,
 } from "../git";
 import { findRepoPath, type StoredRepo } from "../github-store";
 
@@ -101,6 +102,41 @@ describe("buildAuthHeaderArg", () => {
 });
 
 describe("clone folder updates", () => {
+  it("discards local commits and edits while preserving the newest published branch", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccc-discard-"));
+    const run = async (...args: string[]) =>
+      (await pexec("git", ["-C", dir, ...args], { windowsHide: true })).stdout.trim();
+    try {
+      await run("init", "-b", "main");
+      await run("config", "user.name", "Test");
+      await run("config", "user.email", "test@example.com");
+      fs.writeFileSync(path.join(dir, "tracked.txt"), "published");
+      await run("add", "tracked.txt");
+      await run("commit", "-m", "published");
+      await run("update-ref", "refs/remotes/origin/main", "HEAD");
+      await run("commit", "--allow-empty", "-m", "local commit");
+      const localHead = await run("rev-parse", "HEAD");
+      expect(await gitPushPreview(dir)).toMatchObject({ commits: 1, files: [] });
+      await run("switch", "-c", "upstream", "origin/main");
+      fs.writeFileSync(path.join(dir, "new.txt"), "new upstream file");
+      await run("add", "new.txt");
+      await run("commit", "-m", "new upstream commit");
+      const publishedHead = await run("rev-parse", "HEAD");
+      await run("update-ref", "refs/remotes/origin/main", publishedHead);
+      await run("switch", "main");
+      fs.appendFileSync(path.join(dir, "tracked.txt"), " dirty");
+      fs.writeFileSync(path.join(dir, "untracked.txt"), "draft");
+
+      expect(await gitDiscardPendingFromOrigin(dir, "main")).toMatchObject({ ok: true });
+      expect(await run("rev-parse", "HEAD")).toBe(publishedHead);
+      expect(await gitPushPreview(dir)).toMatchObject({ commits: 0, files: [] });
+      expect(await run("for-each-ref", "--format=%(objectname)", "refs/jarvis/discarded")).toBe(localHead);
+      expect(await run("stash", "show", "--include-untracked", "--name-only")).toContain("untracked.txt");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("lists a file written in the clone the Repos tab would push", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccc-clone-"));
     const run = (args: string[]) => pexec("git", ["-C", dir, ...args], { windowsHide: true });

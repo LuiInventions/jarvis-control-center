@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { isThemeId } from "@/lib/themes";
+import { DEFAULT_THEME, isThemeId } from "@/lib/themes";
 
 /** Apply the saved theme before the rest of the UI settles. */
 export default function ThemeBoot() {
@@ -10,7 +10,7 @@ export default function ThemeBoot() {
       .then((r) => r.json())
       .then((c: { theme?: string }) => {
         document.documentElement.dataset.theme =
-          c.theme && isThemeId(c.theme) ? c.theme : "dusk";
+          c.theme && isThemeId(c.theme) ? c.theme : DEFAULT_THEME;
       })
       .catch(() => {});
   }, []);

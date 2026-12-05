@@ -1,7 +1,8 @@
 import { WebSocket } from "ws";
-import * as pty from "node-pty";
+import { statSync } from "node:fs";
 import os from "node:os";
-import { resolveClaudeBin } from "./claude-runner";
+import path from "node:path";
+import { spawnPty } from "./pty";
 import { getConfig } from "../config";
 import {
   buildInteractiveArgs,
@@ -11,13 +12,14 @@ import {
   spawnEnv,
   type CodeCliId,
 } from "../code-clis";
-import { resolveCliBin, resolveOpencodeBin } from "./cli-bin";
+import { resolveCodeCliBin } from "./cli-bin";
+import { readGithubState } from "../github-store";
 import { silenceGrokPluginHooks } from "./grok-hooks";
 import { ensureOllama } from "./local-ai";
 import { opencodeSessionEnv } from "./opencode-config";
 import { buildRemoteCliCommand } from "../remote-ssh";
 import { openRemoteCli } from "./remote-broker";
-import { remoteBrokerPort } from "./remote-session";
+import { prepareRemoteCli, remoteBrokerPort } from "./remote-session";
 import { getUsage, isBlocked } from "../usage-store";
 import {
   tailText,
@@ -257,7 +259,7 @@ export function openPtySession(input: OpenPtyInput): OpenPtyResult {
   if (SESSIONS.has(id)) return { ok: true, id, reused: true };
 
   const where = input.where === "remote" ? "remote" : "local";
-  const cwd = input.cwd?.trim() || (where === "remote" ? "~" : os.homedir());
+  let cwd = input.cwd?.trim() || (where === "remote" ? "~" : os.homedir());
   const prompt = input.prompt ?? "";
   // Locally the Settings choice is the source of truth. A remote session names
   // the CLI itself, because Remote can start Claude, Grok, or Codex on the
@@ -299,26 +301,34 @@ export function openPtySession(input: OpenPtyInput): OpenPtyResult {
     if (!port) return { ok: false, error: "Not connected to the server.", exit: true };
     term = openRemoteCli({
       port,
-      command: buildRemoteCliCommand({ cwd, bin: spec.bin, args, cli }),
+      command: async () => buildRemoteCliCommand({ cwd, bin: await prepareRemoteCli(cli, port), args, cli }),
       cols,
       rows,
     });
   } else {
-    const bin =
-      cli === "claude"
-        ? resolveClaudeBin()
-        : cli === "opencode"
-          ? (resolveOpencodeBin() ?? spec.bin)
-          : (resolveCliBin(spec.bin) ?? spec.bin);
-    const env = spawnEnv(cli) as Record<string, string>;
-    if (cli === "grok") silenceGrokPluginHooks(cwd);
-    if (cli === "opencode") {
-      Object.assign(env, opencodeSessionEnv());
-      // OpenCode looks for Ollama on 127.0.0.1:11434 while its TUI loads.
-      void ensureOllama();
-    }
     try {
-      term = pty.spawn(bin, args, {
+      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory() &&
+          origin === "github" && repoFullName) {
+        const repo = readGithubState().repos.find((item) => item.fullName === repoFullName);
+        if (repo?.cloneStatus === "cloned" && path.basename(cwd).toLowerCase() === repo.name.toLowerCase()) {
+          cwd = repo.localPath;
+        }
+      }
+      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+        return { ok: false, error: `Project folder does not exist: ${cwd}`, exit: true };
+      }
+      const configured = cli === "claude" ? getConfig().claudeBin : undefined;
+      const bin = configured && configured !== "claude" ? configured : resolveCodeCliBin(cli);
+      if (!bin) {
+        return { ok: false, error: `${spec.label} was not found. Download it on the welcome screen or install it from its publisher.`, exit: true };
+      }
+      const env = spawnEnv(cli) as Record<string, string>;
+      if (cli === "grok") silenceGrokPluginHooks(cwd);
+      if (cli === "opencode") {
+        Object.assign(env, opencodeSessionEnv());
+        void ensureOllama();
+      }
+      term = spawnPty(bin, args, {
         name: "xterm-256color",
         cols,
         rows,
@@ -329,7 +339,7 @@ export function openPtySession(input: OpenPtyInput): OpenPtyResult {
       return {
         ok: false,
         error: `failed to start ${spec.bin}: ${(err as Error).message}`,
-        exit: false,
+        exit: true,
       };
     }
   }

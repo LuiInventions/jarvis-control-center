@@ -8,7 +8,6 @@ import { appVersion } from "@/lib/version";
 import { isThemeId, type ThemeId } from "@/lib/themes";
 import { warmCodeCli } from "@/lib/server/cli-warm";
 import { localTagOf, opencodeModelRef } from "@/lib/local-models";
-import { ensureOpencodeStack } from "@/lib/server/local-ai";
 
 export const dynamic = "force-dynamic";
 
@@ -129,7 +128,5 @@ export async function POST(req: NextRequest) {
 
   writeSettings(patch);
   if (patch.codeCli) warmCodeCli();
-  // Choosing OpenCode is enough: OpenCode and Ollama install in the background.
-  if (patch.codeCli === "opencode") ensureOpencodeStack();
   return Response.json(getPublicConfig());
 }

@@ -11,6 +11,7 @@ import RemoteUpload from "./RemoteUpload";
 import { ViewBar } from "./SessionBar";
 import SshLoginPane from "./SshLoginPane";
 import type { RemotePublicStatus } from "@/lib/remote-ssh";
+import { CODE_CLIS, isCodeCliId, type CodeCliId } from "@/lib/code-clis";
 import { commandPayloads, type SectionCommand } from "../app-commands";
 
 const EMPTY: RemotePublicStatus = {
@@ -27,6 +28,8 @@ const EMPTY: RemotePublicStatus = {
   detail: "",
   needsPassword: false,
   needsOtp: false,
+  codeClis: [],
+  cliSetup: null,
 };
 
 const BOX_COUNTS = [1, 2, 3, 4, 5, 6] as const;
@@ -34,6 +37,27 @@ const BOX_COUNTS = [1, 2, 3, 4, 5, 6] as const;
 interface Box {
   id: string;
   createdAt: number;
+}
+
+function RemoteCliSelect({ value, onChange, installed }: {
+  value: CodeCliId;
+  onChange: (cli: CodeCliId) => void;
+  installed?: CodeCliId[];
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-xs text-muted">Server coding CLI</span>
+      <select value={value}
+        className="h-9 w-full rounded-md border border-line bg-raised px-2.5 text-sm text-ink"
+        onChange={(event) => {
+          if (isCodeCliId(event.target.value)) onChange(event.target.value);
+        }}>
+        {CODE_CLIS.map(({ id, label }) => (
+          <option key={id} value={id}>{label}{installed?.includes(id) ? " · installed" : ""}</option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 function mergeBoxes(prev: Box[], ids: string[]): Box[] {
@@ -63,7 +87,8 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
   const [activeFile, setActiveFile] = useState<string | null>(null);
   const [pane, setPane] = useState<"files" | "sessions">("files");
   const [fitNonce, setFitNonce] = useState(0);
-  const [cli, setCli] = useState("claude");
+  const [cli, setCli] = useState<CodeCliId>("claude");
+  const cliChosen = useRef(false);
   const [cwd, setCwd] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -125,14 +150,14 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
         for (const row of payload.sessions) {
           if (row.sessionId) ids.push(row.sessionId);
           if (row.cwd) setCwd(row.cwd);
-          if (row.cli) setCli(row.cli);
+          if (isCodeCliId(row.cli)) setCli(row.cli);
         }
         continue;
       }
       if (payload?.kind === "attach-session" && payload.sessionId) {
         ids.push(payload.sessionId);
         if (payload.cwd) setCwd(payload.cwd);
-        if (payload.cli) setCli(payload.cli);
+        if (isCodeCliId(payload.cli)) setCli(payload.cli);
       }
     }
     if (ids.length === 0) return;
@@ -151,18 +176,14 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
 
   useEffect(() => {
     let cancelled = false;
-    const pull = () =>
-      fetch("/api/settings")
-        .then((r) => r.json())
-        .then((c: { codeCli?: string }) => {
-          if (!cancelled && c.codeCli) setCli(c.codeCli);
-        })
-        .catch(() => {});
-    void pull();
-    const t = setInterval(pull, 4000);
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((c: { codeCli?: string }) => {
+        if (!cancelled && !cliChosen.current && isCodeCliId(c.codeCli)) setCli(c.codeCli);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
-      clearInterval(t);
     };
   }, []);
 
@@ -190,6 +211,7 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
       host: target,
       user: "",
       dir: saved?.dir || "~",
+      cli,
     });
     if (data.connecting || data.connected) setPassword("");
   };
@@ -225,9 +247,17 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
   const current = status.servers.find((s) => s.id === status.serverId);
   const showLogin = !status.connecting && !status.connected && !status.needsPassword && !status.needsOtp;
   const { cols, rows } = gridShape(boxes.length || 1);
+  const setup = status.cliSetup?.cli === cli ? status.cliSetup : null;
+  const cliReady = status.codeClis.includes(cli) && (!setup || setup.state === "ready");
+
+  const chooseCli = (id: CodeCliId) => {
+    cliChosen.current = true;
+    setCli(id);
+    if (status.connected) void post({ action: "cli", cli: id });
+  };
 
   const startEmpty = () => {
-    if (!status.connected) return;
+    if (!status.connected || !cliReady) return;
     const stamp = Date.now().toString(36);
     const started = Date.now();
     const batch = Array.from({ length: boxCount }, (_, i) => ({
@@ -269,6 +299,15 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
       {status.connected && sidebarOpen && (
         <aside className="glass-pane flex w-72 shrink-0 flex-col border-r">
           <div className="flex flex-col gap-3 px-3 py-3">
+            <RemoteCliSelect value={cli} onChange={chooseCli} installed={status.codeClis} />
+            {setup?.state === "checking" && <p role="status" className="text-xs text-sky-400">Checking coding CLIs…</p>}
+            {setup?.state === "installing" && <p role="status" className="text-xs text-sky-400">Installing the selected CLI on the server…</p>}
+            {setup?.state === "error" && (
+              <p role="alert" className="text-xs text-danger">
+                {setup.error}{" "}
+                <button type="button" className="underline" onClick={() => chooseCli(cli)}>Retry</button>
+              </p>
+            )}
             <div>
               <div className="mb-1.5 text-xs text-muted">Session count</div>
               <div className="grid grid-cols-6 gap-1.5">
@@ -296,7 +335,7 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
                 className="h-9 w-full rounded-lg border border-transparent bg-raised/80 px-2.5 font-mono text-[12.5px] text-ink outline-none"
               />
             </label>
-            <Button variant="primary" icon={Play} className="w-full" onClick={startEmpty}>
+            <Button variant="primary" icon={Play} className="w-full" onClick={startEmpty} disabled={!cliReady || busy}>
               Start
             </Button>
             <Button
@@ -464,6 +503,7 @@ export default function RemoteSection({ command }: { command?: SectionCommand | 
                     spellCheck={false}
                     autoComplete="off"
                   />
+                  <RemoteCliSelect value={cli} onChange={chooseCli} />
                   <Button variant="primary" type="submit" className="w-full" loading={busy} disabled={!login.trim()}>
                     Connect
                   </Button>

@@ -38,6 +38,8 @@ export interface RemotePublicStatus {
   needsPassword: boolean;
   /** True while ssh is waiting because the server asked for a 2FA code. */
   needsOtp: boolean;
+  codeClis: CodeCliId[];
+  cliSetup: { cli: CodeCliId; state: "checking" | "installing" | "ready" | "error"; error?: string } | null;
 }
 
 /** Stable id for a saved server. Host and user are already validated. */
@@ -126,7 +128,9 @@ export function buildRemoteCliCommand(opts: {
       ? "DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 "
       : opts.cli === "grok"
         ? "GROK_CLAUDE_HOOKS_ENABLED=false "
-        : "";
+        : opts.cli === "opencode"
+          ? "OPENCODE_DISABLE_AUTOUPDATE=1 "
+          : "";
   const argv = [opts.bin, ...opts.args].map(shellQuote).join(" ");
   const locale = "export LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=xterm-256color COLORTERM=truecolor; ";
   return `${locale}${cdPrefix(opts.cwd)}${env}exec ${argv}`;

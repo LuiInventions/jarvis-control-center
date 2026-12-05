@@ -3,8 +3,11 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { getLocalModel, LOCAL_MODELS, runtimeName, type LocalModelDef } from "../local-models";
-import { forgetCliBin, managedOpencodePath, resolveOllamaBin, resolveOpencodeBin } from "./cli-bin";
+import { getCodeCli, spawnEnv, type CodeCliId } from "../code-clis";
+import { codeCliInstalled, forgetCliBin, managedCodeCliDir, resolveOllamaBin, resolveOpencodeBin } from "./cli-bin";
+import { CLI_PACKAGES } from "./cli-packages";
 import { trustSystemCertificates } from "./system-ca";
 
 /**
@@ -221,52 +224,60 @@ async function createRuntime(model: LocalModelDef): Promise<void> {
 
 /* ---------------------------------------------------------------- OpenCode */
 
-/** Download the official OpenCode binary from npm into the app's tools folder. */
 export function startOpencodeInstall(): InstallJob {
-  return startJob("opencode", async (job) => {
-    const pkg = process.arch === "arm64" ? "@opencode/cli-windows-arm64" : "@opencode/cli-windows-x64";
-    if (process.platform !== "win32") throw new Error("Install OpenCode with npm i -g @opencode/cli.");
-    trustSystemCertificates();
-    job.detail = "Looking up OpenCode";
-    const metaRes = await fetch(`https://registry.npmjs.org/${pkg.replace("/", "%2F")}/latest`);
-    if (!metaRes.ok) throw new Error(`npm registry answered ${metaRes.status}.`);
-    const meta = (await metaRes.json()) as { version?: string; dist?: { tarball?: string; integrity?: string } };
-    const tarball = meta.dist?.tarball;
-    if (!tarball) throw new Error("The npm package has no download.");
+  return startCodeCliInstall("opencode");
+}
 
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jcc-opencode-"));
+/** Activate only the CLI the user requested once its executable has been checked. */
+export function startCodeCliInstall(id: CodeCliId): InstallJob {
+  return startJob(id, async (job) => {
+    if (codeCliInstalled(id)) return;
+    if (process.platform !== "win32" || process.arch !== "x64") {
+      throw new Error("In-app CLI downloads require the Windows x64 build.");
+    }
+    const label = getCodeCli(id).label;
+    const { entry, extract, artifacts } = CLI_PACKAGES[id];
+    const root = managedCodeCliDir(id);
+    await fs.promises.mkdir(root, { recursive: true });
+    const dir = await fs.promises.mkdtemp(path.join(root, "install-"));
+    let active = false;
     try {
-      const tgz = path.join(dir, "pkg.tgz");
-      await download(tarball, tgz, (done, total) => {
-        job.progress = total ? done / total : null;
-        job.detail = `Downloading OpenCode ${meta.version ?? ""} · ${gb(done)}${total ? ` of ${gb(total)}` : ""}`;
-      });
-      verifyIntegrity(tgz, meta.dist?.integrity);
+      for (const artifact of artifacts) {
+        job.detail = "Downloading " + label;
+        const file = path.join(dir, artifact.name);
+        const checksum = await download(artifact.url, file, (done, total) => {
+          job.progress = total ? done / total : null;
+        });
+        if (checksum !== artifact.sha256) throw new Error(label + " failed SHA-256 verification.");
+        if (extract) {
+          const tar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+          job.detail = "Unpacking " + label;
+          await run(tar, ["-xzf", file, "-C", dir, extract], 3 * 60_000);
+          await fs.promises.unlink(file);
+        }
+      }
+      job.detail = "Checking " + label;
       job.progress = null;
-      job.detail = "Unpacking OpenCode";
-      const tar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
-      await run(tar, ["-xzf", tgz, "-C", dir], 5 * 60_000);
-      const exe = path.join(dir, "package", "bin", "opencode.exe");
-      if (!fs.existsSync(exe)) throw new Error("opencode.exe is missing from the package.");
-      const target = managedOpencodePath();
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(exe, target);
-      forgetCliBin("opencode");
-      if (!resolveOpencodeBin()) throw new Error("OpenCode was unpacked but not found.");
-      // The installer puts this folder on the user's PATH (build/installer.nsh).
-      // The app itself never edits PATH: a desktop app launching PowerShell to
-      // change PATH is what antivirus exploit protection blocks.
+      const env = spawnEnv(id);
+      const profile = path.join(dir, "version-check");
+      if (id === "opencode") {
+        for (const folder of ["DATA", "CONFIG", "CACHE", "STATE"]) {
+          env["XDG_" + folder + "_HOME"] = path.join(profile, folder.toLowerCase());
+        }
+      }
+      await run(path.join(dir, entry), ["--version"], 30_000, env);
+      await fs.promises.rm(profile, { recursive: true, force: true });
+      const pointer = path.join(root, path.basename(dir) + ".txt");
+      await fs.promises.writeFile(pointer, path.basename(dir));
+      await fs.promises.rename(pointer, path.join(root, "current.txt"));
+      active = true;
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      if (!active) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   });
 }
 
-/**
- * Everything OpenCode needs, installed in the background: the OpenCode binary
- * and Ollama for local models. Called when OpenCode is chosen and on startup
- * while it is the code CLI. Safe to call repeatedly.
- */
+/** The explicit install action in the local-models settings. */
 export function ensureOpencodeStack(): void {
   if (process.platform !== "win32") return;
   if (!resolveOpencodeBin()) startOpencodeInstall();
@@ -320,37 +331,33 @@ async function mirrorJob(work: Promise<void>, job: InstallJob, sourceId: string)
 
 async function download(url: string, dest: string, onProgress: (done: number, total: number) => void) {
   trustSystemCertificates();
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}).`);
+  const res = await fetch(url, { signal: AbortSignal.timeout(10 * 60_000) });
+  if (!res.ok || !res.body || new URL(res.url).protocol !== "https:") {
+    throw new Error("Download failed (" + res.status + ").");
+  }
   const total = Number(res.headers.get("content-length")) || 0;
-  const out = fs.createWriteStream(dest);
+  const hash = createHash("sha256");
   let done = 0;
   let last = 0;
-  try {
-    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+  const body = res.body as unknown as AsyncIterable<Uint8Array>;
+  await pipeline(async function* () {
+    for await (const chunk of body) {
+      hash.update(chunk);
       done += chunk.length;
-      if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", () => r()));
       if (done - last > 1_000_000) {
         last = done;
         onProgress(done, total);
       }
+      yield chunk;
     }
-  } finally {
-    await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
-  }
+  }, fs.createWriteStream(dest));
   onProgress(done, total);
+  return hash.digest("hex");
 }
 
-function verifyIntegrity(file: string, integrity: string | undefined): void {
-  const m = /^sha512-(.+)$/.exec(integrity ?? "");
-  if (!m) throw new Error("The npm package has no sha512 checksum.");
-  const actual = createHash("sha512").update(fs.readFileSync(file)).digest("base64");
-  if (actual !== m[1]) throw new Error("The OpenCode download does not match its checksum.");
-}
-
-function run(file: string, args: string[], timeout: number): Promise<void> {
+function run(file: string, args: string[], timeout: number, env?: NodeJS.ProcessEnv): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { windowsHide: true, timeout }, (err) => (err ? reject(err) : resolve()));
+    execFile(file, args, { windowsHide: true, timeout, env }, (err) => (err ? reject(err) : resolve()));
   });
 }
 

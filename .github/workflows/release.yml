@@ -34,8 +34,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --include=dev
 
-      - name: Run tests
-        run: npm test
+      - name: Run type checks and tests
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
 
       - name: Build installer (.exe)
         run: npm run electron:build
@@ -61,4 +64,4 @@ jobs:
           $assets = @($full) + @($stub) + @($pkg) | ForEach-Object { $_.FullName }
           gh release create "$env:GITHUB_REF_NAME" $assets `
             --title "Jarvis Control Center $env:GITHUB_REF_NAME" `
-            --notes "Windows build of Jarvis Control Center ($env:GITHUB_REF_NAME). Web-Setup is a small installer that downloads the app during install; Setup is the full offline installer. The .nsis.7z file is the package Web-Setup downloads, you do not need to download it. See build/SIGNING.md regarding the publisher signature."
+            --notes "Windows x64 build of Jarvis Control Center ($env:GITHUB_REF_NAME). Ink is the default theme. The welcome screen lets you select your coding CLI and download it on demand. SSH connections check the server and prepare the selected CLI. The Update dialog can discard pending local changes with a recovery copy. Web-Setup uses the .nsis.7z package."

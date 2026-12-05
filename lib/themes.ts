@@ -40,6 +40,8 @@ export const THEMES = [
 
 export type ThemeId = (typeof THEMES)[number]["id"];
 
+export const DEFAULT_THEME: ThemeId = "ink";
+
 export function isThemeId(value: string): value is ThemeId {
   return THEMES.some((theme) => theme.id === value);
 }

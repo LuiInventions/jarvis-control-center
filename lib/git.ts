@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { promisify } from "node:util";
 
 const pexec = promisify(execFile);
@@ -203,19 +205,20 @@ export function parseDiffNameStatus(diff: string): ChangedFile[] {
  */
 export async function gitPushPreview(
   dir: string,
-): Promise<{ branch: string | null; files: ChangedFile[] }> {
+): Promise<{ branch: string | null; files: ChangedFile[]; commits: number }> {
   const branch = await gitCurrentBranch(dir);
   const porcelain = (await gitPorcelain(dir)) ?? "";
   const working = parsePorcelainStatus(porcelain);
 
   let committed: ChangedFile[] = [];
+  let commits = 0;
   if (branch) {
-    const diff = await git(dir, [
-      "diff",
-      "--name-status",
-      `origin/${branch}..HEAD`,
+    const [diff, ahead] = await Promise.all([
+      git(dir, ["diff", "--name-status", `origin/${branch}...HEAD`]),
+      git(dir, ["rev-list", "--count", `origin/${branch}..HEAD`]),
     ]);
     if (diff) committed = parseDiffNameStatus(diff);
+    commits = Number(ahead?.trim()) || 0;
   }
 
   // Union by path; working-tree status wins (it is the most recent state).
@@ -223,7 +226,69 @@ export async function gitPushPreview(
   for (const f of committed) byPath.set(f.path, f);
   for (const f of working) byPath.set(f.path, f);
   const files = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
-  return { branch, files };
+  return { branch, files, commits };
+}
+
+/** Remove the current branch's pending push, retaining recoverable local Git objects. */
+export async function gitDiscardPending(
+  dir: string,
+  cloneUrl: string,
+  expectedBranch: string,
+  token: string,
+): Promise<{ ok: boolean; message: string }> {
+  const [root, branch, remote] = await Promise.all([
+    git(dir, ["rev-parse", "--show-toplevel"]),
+    git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+    git(dir, ["remote", "get-url", "origin"]),
+  ]);
+  const normalize = (url: string) => url.trim().replace(/\/$/, "").replace(/\.git$/i, "").toLowerCase();
+  const asPath = (value: string) => process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
+  if (!root || asPath(root.trim()) !== asPath(dir) || branch?.trim() !== expectedBranch) {
+    return { ok: false, message: "The repo or current branch has changed. Reopen Update and check again." };
+  }
+  if (!remote || !cloneUrl || normalize(remote) !== normalize(cloneUrl)) {
+    return { ok: false, message: "Origin does not match the GitHub repo. Check the clone before discarding changes." };
+  }
+  const remoteRef = `refs/remotes/origin/${expectedBranch}`;
+  const fetchArgs = ["fetch", "--no-tags", "origin", `+refs/heads/${expectedBranch}:${remoteRef}`];
+  if ((await git(dir, [...buildAuthHeaderArg(token), ...fetchArgs])) === null) {
+    return { ok: false, message: "Could not verify the current branch on GitHub." };
+  }
+  return gitDiscardPendingFromOrigin(dir, expectedBranch);
+}
+
+/** Reset against the already verified origin reference. */
+export async function gitDiscardPendingFromOrigin(
+  dir: string,
+  expectedBranch: string,
+): Promise<{ ok: boolean; message: string }> {
+  const remoteRef = `refs/remotes/origin/${expectedBranch}`;
+  const [head, current, dirty, ahead] = await Promise.all([
+    git(dir, ["rev-parse", "HEAD"]),
+    git(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+    gitPorcelain(dir),
+    git(dir, ["rev-list", "--count", `${remoteRef}..HEAD`]),
+  ]);
+  if (!head || current?.trim() !== expectedBranch || dirty === null || ahead === null) {
+    return { ok: false, message: "Could not read the branch and its pending changes." };
+  }
+  if (!dirty.trim() && Number(ahead) === 0) return { ok: true, message: "There are no pending changes." };
+
+  const backupRef = `refs/jarvis/discarded/${randomUUID()}`;
+  if (Number(ahead) > 0 && (await git(dir, ["update-ref", backupRef, head.trim()])) === null) {
+    return { ok: false, message: "Could not save a local recovery ref. Nothing was discarded." };
+  }
+  if (dirty.trim()) {
+    const stashed = await git(dir, ["stash", "push", "--include-untracked", "-m", "Discarded via Jarvis Control Center"]);
+    const remaining = await gitPorcelain(dir);
+    if (stashed === null || remaining === null || remaining.trim()) {
+      return { ok: false, message: "Some changes could not be stashed. Check Git status and the local stash." };
+    }
+  }
+  if (Number(ahead) > 0 && (await git(dir, ["reset", "--keep", remoteRef])) === null) {
+    return { ok: false, message: "Could not reset the branch. Any stashed edits and the recovery ref are local." };
+  }
+  return { ok: true, message: "Pending changes removed from this branch. A local recovery copy was kept." };
 }
 
 /**

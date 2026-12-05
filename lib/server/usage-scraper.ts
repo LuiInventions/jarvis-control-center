@@ -1,4 +1,5 @@
-import * as pty from "node-pty";
+import { spawnPty } from "./pty";
+import type { IPty } from "node-pty";
 import { resolveClaudeBin } from "./claude-runner";
 import { spawnEnv } from "../code-clis";
 import { parseUsagePanel, type ParsedUsage } from "../usage-parse";
@@ -21,7 +22,7 @@ export type ScrapeResult =
 
 export function scrapeUsage(): Promise<ScrapeResult> {
   return new Promise((resolve) => {
-    let term: pty.IPty | null = null;
+    let term: IPty | null = null;
     let buf = "";
     let done = false;
     const timers: NodeJS.Timeout[] = [];
@@ -39,7 +40,7 @@ export function scrapeUsage(): Promise<ScrapeResult> {
     };
 
     try {
-      term = pty.spawn(resolveClaudeBin(), ["--dangerously-skip-permissions"], {
+      term = spawnPty(resolveClaudeBin(), ["--dangerously-skip-permissions"], {
         name: "xterm-256color",
         cols: 120,
         rows: 40,

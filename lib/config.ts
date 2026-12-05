@@ -11,7 +11,7 @@ import {
   type CodeCliId,
 } from "./code-clis";
 import { codeCliInstalled } from "./server/cli-bin";
-import { isThemeId, type ThemeId } from "./themes";
+import { DEFAULT_THEME, isThemeId, type ThemeId } from "./themes";
 
 /**
  * Central configuration. Precedence (highest first):
@@ -188,7 +188,7 @@ export interface PublicConfig {
   reaRoot: string;
   /** Folder that holds cloned GitHub repos. */
   githubDir: string;
-  /** Active palette. Dusk when the user has not chosen one. */
+  /** Active palette. Ink when the user has not chosen one. */
   theme: ThemeId;
   /** OpenCode session model: `local:<tag>`, `provider/model`, or "" for OpenCode's default. */
   opencodeModel: string;
@@ -241,7 +241,7 @@ export function getPublicConfig(): PublicConfig {
     reaDir: settings.reaDir?.trim() || "",
     reaRoot: reaInstancesRoot(),
     githubDir: c.githubDir,
-    theme: settings.theme && isThemeId(settings.theme) ? settings.theme : "dusk",
+    theme: settings.theme && isThemeId(settings.theme) ? settings.theme : DEFAULT_THEME,
     opencodeModel: settings.opencodeModel?.trim() || "",
     jarvisModel: settings.jarvisModel?.trim() || "",
     codeClis: CODE_CLIS.map((cli) => ({

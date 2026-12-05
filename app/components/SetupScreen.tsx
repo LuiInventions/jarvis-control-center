@@ -1,25 +1,26 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Cpu, FolderOpen, Rocket, Terminal } from "lucide-react";
+import { ArrowLeft, Check, Cpu, Download, FolderOpen, LoaderCircle, Rocket, Terminal } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { CODE_CLIS, isCodeCliId, type CodeCliId } from "@/lib/code-clis";
+import type { InstallJob } from "@/lib/server/local-ai";
 import { localTagOf } from "@/lib/local-models";
 import { LocalModelList } from "./ModelPicker";
 import { Button, Card, Input } from "./ui";
 import { useLocalModels, type LocalModels } from "./use-local-models";
 
-interface CodeCliOpt {
-  id: string;
-  label: string;
-  bin: string;
-  hint: string;
+interface CliInstallStatus {
+  id: CodeCliId;
   installed: boolean;
+  job?: InstallJob;
 }
 
 export default function SetupScreen({ onReady }: { onReady: () => void }) {
   const [projectsDir, setProjectsDir] = useState("");
-  const [codeCli, setCodeCli] = useState("claude");
-  const [codeClis, setCodeClis] = useState<CodeCliOpt[]>([]);
+  const [codeCli, setCodeCli] = useState<CodeCliId>("claude");
+  const [codeClis, setCodeClis] = useState<CliInstallStatus[]>([]);
+  const [submitting, setSubmitting] = useState<Partial<Record<CodeCliId, boolean>>>({});
   const [step, setStep] = useState<"basics" | "model">("basics");
   const [model, setModel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,30 +36,54 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
         (c: {
           projectsDir?: string;
           codeCli?: string;
-          codeClis?: CodeCliOpt[];
           opencodeModel?: string;
         }) => {
-          setCodeClis(c.codeClis ?? []);
           if (c.projectsDir) setProjectsDir(c.projectsDir);
-          if (c.codeCli) setCodeCli(c.codeCli);
+          if (isCodeCliId(c.codeCli)) setCodeCli(c.codeCli);
           if (localTagOf(c.opencodeModel)) setModel(c.opencodeModel!);
         },
       )
       .catch(() => {});
   }, []);
 
-  // Step two installs OpenCode on its own; the user only picks a model.
-  const ocMissing = local.status ? !local.status.opencode.installed : false;
-  const ocJobStatus = local.opencodeJob()?.status;
-  const { installStack } = local;
   useEffect(() => {
-    if (step === "model" && ocMissing && !ocJobStatus) void installStack();
-  }, [step, ocMissing, ocJobStatus, installStack]);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const res = await fetch("/api/code-clis");
+        const data = await res.json() as { clis: CliInstallStatus[] };
+        if (active && res.ok) setCodeClis(data.clis);
+      } catch {
+        // A temporary connection failure will be retried on the next poll.
+      } finally {
+        if (active) timer = setTimeout(poll, 1200);
+      }
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
 
-  const chooseCli = (id: string) => {
-    setCodeCli(id);
-    // Start downloading OpenCode and Ollama while the user is still on this page.
-    if (id === "opencode") void installStack();
+  const downloadCli = async (id: CodeCliId) => {
+    setSubmitting((previous) => ({ ...previous, [id]: true }));
+    setError(null);
+    try {
+      const res = await fetch("/api/code-clis", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json() as { job: InstallJob; error?: string };
+      if (!res.ok) throw new Error(data.error || "Could not start this download.");
+      setCodeClis((previous) => [
+        ...previous.filter((cli) => cli.id !== id),
+        { id, installed: data.job.status === "done", job: data.job },
+      ]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSubmitting((previous) => ({ ...previous, [id]: false }));
+    }
   };
 
   // The first model that finishes installing becomes the choice.
@@ -146,7 +171,7 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
                 </button>
               </span>
             ) : (
-              <span className="text-blue-300">{ocJob?.detail ?? "Installing OpenCode…"}</span>
+              <span className="text-blue-300">{ocJob?.detail ?? "Download OpenCode on the previous step."}</span>
             )}
           </div>
           <OllamaLine local={local} />
@@ -176,7 +201,58 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
   }
 
   return (
-    <Frame title="Welcome" sub="One-time setup. Everything stays on this PC.">
+    <Frame title="Welcome" sub="Choose a coding CLI for this version of Jarvis.">
+      <Card className="space-y-2 p-5">
+        <Field
+          icon={Terminal}
+          title="Code CLI"
+          hint="Which CLI starts the sessions. You can change it later in Settings."
+        />
+        <div className="grid gap-2">
+          {CODE_CLIS.map((c) => {
+            const status = codeClis.find((cli) => cli.id === c.id);
+            const downloading = submitting[c.id] || status?.job?.status === "running";
+            return (
+              <div
+                key={c.id}
+                className={`flex items-start gap-2 rounded-md border px-3 py-2 ${
+                  codeCli === c.id
+                    ? "border-accent bg-surface"
+                    : "border-line bg-raised hover:border-line"
+                }`}
+              >
+                <button type="button" aria-pressed={codeCli === c.id} onClick={() => setCodeCli(c.id)}
+                  className="min-w-0 flex-1 cursor-pointer text-left">
+                  <span className="block text-sm font-medium text-ink">{c.label}</span>
+                  <span className="block text-xs text-faint">{c.hint}</span>
+                  {downloading && (
+                    <span role="status" className="block text-xs text-sky-400">
+                      {status?.job?.detail ?? "Starting download…"}
+                      {status?.job?.progress != null ? ` · ${Math.round(status.job.progress * 100)}%` : ""}
+                    </span>
+                  )}
+                  {!downloading && status?.job?.status === "error" && (
+                    <span role="alert" className="block text-xs text-danger">{status.job.error}</span>
+                  )}
+                </button>
+                {downloading ? (
+                  <LoaderCircle aria-label={`Installing ${c.label}`} className="m-1 size-4 shrink-0 animate-spin text-sky-400" />
+                ) : status?.installed ? (
+                  <Check aria-label={`${c.label} installed`} className="m-1 size-4 shrink-0 text-sky-400" />
+                ) : (
+                  <button type="button" title={`Download ${c.label}`} aria-label={`Download ${c.label}`}
+                    onClick={() => void downloadCli(c.id)}
+                    disabled={!status}
+                    className="shrink-0 cursor-pointer rounded p-1 text-sky-400 hover:bg-sky-400/10 disabled:opacity-40">
+                    <Download className="size-4" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
       <Card className="space-y-3 p-5">
         <Field
           icon={FolderOpen}
@@ -194,43 +270,6 @@ export default function SetupScreen({ onReady }: { onReady: () => void }) {
             <Button variant="secondary" icon={FolderOpen} onClick={pick}>
               Choose
             </Button>
-          )}
-        </div>
-      </Card>
-
-      <Card className="space-y-2 p-5">
-        <Field
-          icon={Terminal}
-          title="Code CLI"
-          hint="Which CLI starts the sessions. You can change it later in Settings."
-        />
-        <div className="grid gap-2">
-          {(codeClis.length ? codeClis : [{ id: "claude", label: "Claude Code", bin: "claude", hint: "", installed: true }]).map(
-            (c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => chooseCli(c.id)}
-                className={`cursor-pointer rounded-md border px-3 py-2 text-left transition-colors ${
-                  codeCli === c.id
-                    ? "border-accent bg-surface"
-                    : "border-line bg-raised hover:border-line"
-                }`}
-              >
-                <div className="text-sm font-medium text-ink">{c.label}</div>
-                {c.hint && <div className="text-xs text-faint">{c.hint}</div>}
-                {!c.installed &&
-                  (c.id === "opencode" ? (
-                    <div className="text-xs text-blue-300">
-                      {codeCli === "opencode"
-                        ? "Installing OpenCode and Ollama in the background…"
-                        : "OpenCode and Ollama are installed for you"}
-                    </div>
-                  ) : (
-                    <div className="text-xs text-danger">`{c.bin}` is not on PATH</div>
-                  ))}
-              </button>
-            ),
           )}
         </div>
       </Card>

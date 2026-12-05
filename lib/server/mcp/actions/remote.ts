@@ -51,6 +51,8 @@ function statusView(status: RemotePublicStatus, extra: Record<string, unknown> =
     hasSavedPassword: status.hasSavedPassword,
     needsPassword: status.needsPassword,
     needsOtp: status.needsOtp,
+    codeClis: status.codeClis,
+    cliSetup: status.cliSetup,
     error: status.error || null,
     detail: status.detail || null,
     ...extra,

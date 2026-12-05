@@ -252,7 +252,7 @@ Running agents appear in a pixel office, in the style of [pixel-agents](https://
 
 <img alt="Settings. Theme, code CLI, projects folder, and the loopback address." src="docs/readme/settings.png" width="100%" />
 
-**Code CLI** is Claude Code, Grok, or Codex. **Theme** is Ink, Dusk, Moss, Tide, Clay, or Plum. **Projects folder** is where Local starts. First launch asks for those two. It does not ask for an API key.
+**Code CLI** is Claude Code, Grok, Codex, or OpenCode. **Theme** defaults to Ink. Dusk, Moss, Tide, Clay, and Plum are also available. **Projects folder** is where Local starts.
 
 ---
 
@@ -261,12 +261,12 @@ Running agents appear in a pixel office, in the style of [pixel-agents](https://
 The installer does not need Node.
 
 1. Download **`jarvis-control-center-Setup-<version>.exe`** from the [latest release](https://github.com/LuiInventions/jarvis-control-center/releases/latest).
-2. Run it. It installs per user.
-3. Pick the projects folder and the code CLI. Enter the OpenAI key later, on Jarvis.
+2. Run it. Setup installs the app per user.
+3. Pick the code CLI on the welcome screen. Click its download button if it is missing, then choose the projects folder.
 
 Published by **LT Digital Concepts (Luis Kleemann)**. Until the build is signed, SmartScreen can say the publisher is unknown. **More info → Run anyway**. See [`build/SIGNING.md`](build/SIGNING.md).
 
-Install the code CLI you selected and log in to it. Remote needs the **OpenSSH Client**.
+Sign in to the coding CLI you select if it requires an account. Remote needs the **OpenSSH Client**.
 
 <details>
 <summary><strong>From source</strong></summary>
